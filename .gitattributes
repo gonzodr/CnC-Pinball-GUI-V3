@@ -1,0 +1,3 @@
+# A shell szkriptek Linuxon futnak: CRLF-fel "bad interpreter" hibat adnak,
+# ezert a checkout mindig LF legyen, fuggetlenul a core.autocrlf-tol.
+*.sh text eol=lf
