@@ -309,10 +309,23 @@ autochart túl közeli és ismétlődő hangjait; Normal fokozaton a jelenlegi 4
 note-ból 171 marad. A hosszú sustain note-ok a ritkításkor is megmaradnak, és a
 gombot a note végéig nyomva kell tartani; korai felengedés hibának számít. Az
 akkordok egyetlen gombra egyszerűsödnek. Normal nehézségen a találat 330 ms-mal
-korábban és 270 ms-mal később is elfogadható, a mellényomás pedig nem büntet. Ötven
-valóban elmulasztott note után Cheech eléri az erősítőt és kihúzza a kábelt.
-A szervizmenü Minigame difficulty oldalán a sűrűség, a találati ablak és a
-megengedett hibák száma együtt változik. A végén a megszerzett pont
+korábban és 270 ms-mal később is elfogadható, a mellényomás pedig nem büntet. Tíz
+valóban elmulasztott note után Cheech eléri az erősítőt és a két másodperces
+PullOut animációban kihúzza a kábelt. Két hiba között a 60 képkockás, 30 fps-es
+Cheech Idle szekvencia loopol az aktuális pozíción; egy hiba idejére az egyszer
+lefutó Crawl váltja fel, majd a következő idle már az új, előrébb lévő pozícióban
+folytatódik. A kábel szétkapcsolásakor a zene és az
+erősítő mögötti Ricsaj animáció leáll, a külön Amp asset eltűnik, majd egy rövid
+fehér villanás és szikraeffekt kíséri az animációban lévő erősítőt. A
+gitározó test, balkar és dülöngélés ezen a képkockán megáll, Chong az értetlen
+fejre vált, a képet elválasztó hanghullám helyén pedig vastag piros vonal
+marad. A `GuitarHero/FX/puff.wav` effekt 0,83223 másodpercnél indul, így a
+fájl 0,16777 másodperces robbanása pontosan az 1,0 másodperces kábelkitépési
+képkockára esik; a jelenlegi `pufffff.wav` név kompatibilitási tartalékként
+szintén működik. Az eredményképernyő addig nem engedi vissza a GUI-t, amíg ez
+az effekt a dedikált mixer-csatornán még szól. A szervizmenü Minigame difficulty
+oldalán a sűrűség és a találati ablak változik; a hibahatár jelenleg minden
+fokozaton 10. A végén a megszerzett pont
 hozzáadódik az aktuális flipperjátékos pontjához. Sikeres leütéskor a három sáv
 saját, NoteHighway-ra illesztett rövid PNG-animációja fut le. A hosszú note-ok
 perspektivikus neon szalagként érkeznek; tartás közben a fejük a hitpointon
@@ -399,8 +412,9 @@ gépelni (pl. nevet beírni) ütközés nélkül.
 - **Verzió info** — Python/pygame verzió + git commit hash
 - **Guitar chart editor (F10)** — önálló, háromsávos chart-szerkesztő.
   A `src/assets/GuitarHero/Songs` könyvtárból választ zenét, a feljátszott
-  note-okat automatikusan a beállított BPM-rácsra kvantálja, és a zene mellé
-  `.chart.json` fájlt ment. A szerkesztő futása alatt a fő GUI átadja neki a
+  note-okat automatikusan a beállított (akár tempókövető) ütemrácsra
+  kvantálja, automatikus chartot, borítót és próbajátékot kínál, és a zene
+  mellé `.chart.json` fájlt ment. A szerkesztő futása alatt a fő GUI átadja neki a
   kijelzőt és a hangkimenetet; kilépés után automatikusan visszatér a
   szervizmenübe.
 
@@ -419,42 +433,169 @@ Alt+Q pedig kilép a konzolra: ezek nem kapcsolják ki a Pi-t.
 ### Guitar chart editor használata
 
 Másold a szerkesztendő `.ogg`, `.mp3`, `.wav` vagy `.flac` fájlt a
-`src/assets/GuitarHero/Songs` mappába, majd nyisd meg az F10-es menüpontból.
+`src/assets/GuitarHero/Songs` mappába (PC-n elég az ablakra húzni, ilyenkor
+az editor bemásolja), majd nyisd meg az F10-es menüpontból vagy közvetlenül:
+`.\venv\Scripts\python.exe src\guitar_chart_editor.py [zene]`.
+
+Ajánlott PC-s függőségek (a kabinethez egyik sem kötelező):
+
+```powershell
+.\venv\Scripts\python.exe -m pip install numpy   # pontos DSP-autochart, tempó-térkép
+.\venv\Scripts\python.exe tools\setup_basic_pitch.py  # AI: Demucs + Basic Pitch
+```
+
+Az `ffmpeg`/`ffprobe` legyen a PATH-on. NumPy nélkül az editor a régi,
+hőtérképes autochartra és kézi tempóra áll vissza; a Demucs-t a venv saját
+Pythonjából (`python -m demucs`) is megtalálja, nem csak a PATH-ról.
+
+**Dallista:** borítóval, chart- és stem-állapottal. `/` keresés cím vagy
+előadó szerint, `Enter` megnyitás, `F3` borító, `R` frissítés.
+**Új zene:** a `+ ÚJ ZENE` gomb vagy `N`: PC-n fájlválasztó (több fájl is),
+a kabineten pedig keresés a bedugott USB-n (`/media`, `/mnt`), illetve a
+Letöltések és Zene mappában. A kiválasztott fájl a Songs mappába másolódik
+(ugyanazt a fájlt kétszer nem másolja be), egyetlen dal azonnal megnyílik.
+PC-n a fájlt az ablakra húzni is elég. A
+`.guitar.wav` / `.no_guitar.wav` stemek és a rejtett mappák nem jelennek meg
+külön dalként.
+
+**Képernyő:** felül eszköztár (lejátszás, mentés, undo/redo, AUTO, TEMPÓ,
+BORÍTÓ, RAJZ, METR, CSATT, LOOP, sebesség, GITÁR, PRÓBA, súgó), alatta a
+dal adatai és kattintható állapot-chipek (BPM, rács, kvantálás, késleltetés,
+játék-előnézet), ütemszámos vonalzó, hullámforma (szürke master, narancs
+gitár), a három sáv a játék színeivel, az egész dal minitérképe, és egy
+kijelölés / chart-statisztika / állapot panel. `F1` minden billentyűt mutat.
 
 | Gomb | Funkció |
 |---|---|
-| `A` / `S` / `D` | Bal / Shoot / jobb note feljátszása; nyomva tartva sustain |
+| `A` / `S` / `D` (`1`/`2`/`3`) | Bal / Shoot / jobb note feljátszása; nyomva tartva sustain |
 | `Space` | Lejátszás / szünet |
-| `←` / `→` | Pozíció ±100 ms; Shifttel ±1 másodperc |
-| `T` | Tap tempo; ütemenként lenyomva BPM-et mér |
-| `B` | Az aktuális pozíció legyen a kvantálási rács kezdete |
-| `G` | Rács váltása: negyed, nyolcad, triola, tizenhatod stb. |
-| `Q` | Automatikus kvantálás be/ki |
-| `R` | Minden note újrakvantálása az eltárolt nyers időpontból |
-| `F` | Automatikus chart a gitárfrekvenciák hőtérképéből; `Shift+F` lecseréli a meglévő note-okat |
-| `H` | Lejátszás váltása az eredeti master és az AI által leválasztott guitar stem között |
-| `,` / `.` | BPM csökkentése / növelése |
-| `-` / `+` | Billentyűzet/audio input-késleltetés ±5 ms |
-| `Ctrl+S` | Chart mentése |
-| `Ctrl+Z` / `Ctrl+Y` | Visszavonás / újra |
+| `←` / `→` | ±100 ms; `Shift`: ±1 mp; `Alt`: egy rácsnyi |
+| `PgUp` / `PgDn` | Előző / következő ütem; `Ctrl`-lal szakaszjelölők |
+| `Home` / `End` | Dal eleje / vége |
+| `F4` | Lejátszási sebesség 100 / 75 / 50 % (hangmagasság marad, ffmpeg) |
+| `F7` / `F8` | Metronóm / csattanás minden note-nál (sávonként más hang) |
+| `L`, `Ctrl+L` | Loop be/ki; loop a kijelölésre vagy az aktuális ütemre |
+| `E` | Rajz mód: kattintás új note-ot tesz a rácsra, húzva sustain |
+| `Ctrl+A/C/X/V/D` | Mind / másol / kivág / beilleszt a kurzorhoz / duplikál |
+| `↑` / `↓`, `Ctrl+←/→`, `M` | Kijelölés sávja, rácsnyi tolása, tükrözése |
+| `Tab` / `Shift+Tab` | Következő / előző note kijelölése |
+| `Delete` / jobb klikk | Törlés |
+| `F`, `Shift+F` | Automatikus chart párbeszédablak (hozzáadás / csere) |
+| `F6` | Tempó: automatikus tempó-térkép, BPM ×2 / ÷2, késleltetés-kalibrálás |
+| `T` / `B` / `,` `.` | Tap tempo / ütemrács kezdete / BPM ∓0,5 (Shift: 0,1) |
+| `G`, `Q`, `Shift+Q`, `R` | Rács, kvantálás be/ki, kvantálás erőssége, újrakvantálás |
+| `-` / `+` | Input-késleltetés ±5 ms |
+| `H` | Lejátszás: master / csak gitár stem |
+| `F2` / `F3` | Dal adatai (cím, előadó) / borító |
+| `K`, `Ctrl+K`, `Shift+K` | Szakaszjelölő: új / átnevezés / törlés |
+| `F9` | Játék-nehézség előnézet: halványan látszik, amit a minijáték kiszór |
+| `J` / `F10` | Ugrás a következő chart-hibára |
+| `P` / `F5` | Próbajáték a valódi Harleycaster minijátékkal |
+| `Ctrl+S` | Mentés (`.bak` biztonsági másolattal) |
+| `Ctrl+Z` / `Ctrl+Y` | Visszavonás / újra – a BPM/rács/késleltetés változásokra is |
 
-Egérrel a note közepe húzva áthelyezhető. A kijelölt note két fehér
-szélfogantyúját húzva a kezdete és a vége külön állítható, így a sustain
-hossza közvetlenül a timeline-on szerkeszthető. Az automatikus chart-készítő
-az `ffmpeg` idő–frekvencia hőtérképén külön figyeli a gitár mély, test és
-pengetési tartományait. Előtte a HTDemucs 6-source modell valódi `guitar`
-stemet választ le a masterből, így a dob és az ének nem ad hamis note-okat.
-Az első generálás egy kb. háromperces zenén CPU-val nagyjából egy perc; az
-eredmény a nem verziókezelt `.stem_cache` mappába kerül, ezért ugyanaz a dal
-később azonnal indul. PC-s telepítés: `python -m pip install demucs soundfile`.
-A stem ritmikus spektrumváltozásaiból készül a három lane sequence, majd a
-jelenlegi BPM-rácsra kvantálódik. A hőtérkép halványan a timeline mögött is
-látható. Ez kiindulási chartnak készült, amit érdemes kézzel finomítani.
+**Egér:** note-ra kattintás kijelöl, húzás mozgat (több kijelölt note együtt
+mozog). A húzás „ragadós”: az első határozott mozdulat dönt, fel/le húzva a
+note csak sávot vált, oldalra húzva csak időben mozog (`Alt`-tal szabadon).
+Egy kijelölt note fehér szélei a kezdetet és a véget állítják (egy tap jobb
+szélét húzva sustain lesz belőle). Üres helyen húzva a note-sávot fogod meg
+és görgeted, `Ctrl`+húzás keretes kijelölés (`Shift`+húzás hozzáad), dupla
+klikk új note. A vonalzón, a hullámformán és a minitérképen kattintás/húzás
+ugrik, `Shift`+húzás a vonalzón loop-tartományt jelöl ki. Görgő: zoom,
+`Shift`+görgő: görgetés. Ha a zene a végére ért, a `Space` elölről indítja.
 
-A kvantálás mindig megőrzi a kézzel feljátszott `raw_time_ms` és
-`raw_duration_ms` értékeket. Emiatt a BPM, az ütemkezdet, a rácsfelosztás vagy
-az input-késleltetés később módosítható, majd az `R` gombbal veszteség nélkül
-újraszámolható az egész chart.
+**Automatikus chart – varázsló (AUTO / `F`).** Nincs mit beállítani: a
+`Mehet!` a gépen elérhető összes eszközt használja (Demucs gitár stem, Basic
+Pitch AI, DSP onset-felismerés), és az eredményüket egy chartba fésüli. Ahol
+mindkét felismerő pengetést talált, az megerősített note, és a ritkításnál
+elsőbbséget kap. Az AI-ból jön az időzítés, a hangmagasság és a hossz; a csak
+egyik felismerő által talált gyenge jelölteket kiszűri. Ha nincs ütemrács,
+tempó-térképet is készít, a sűrűségből pedig a legsűrűbb, még kényelmesen
+játszható szintet választja (legfeljebb kb. 3 note/mp). A teljes chartot
+lecseréli, egy `Ctrl+Z` visszahozza. Ami hiányzik (Demucs, Basic Pitch,
+NumPy), azt kihagyja, és a státuszsorban jelzi. A `Részletes beállítások...`
+(vagy `Shift+F`) a lenti kézi opciókat nyitja meg.
+
+**Részletes automatikus chart.** A Guitar Hero chartolási elveit követi:
+
+1. *Tempó-térkép előbb.* A no-guitar stem (vagy a master) ütemeit egy
+   dinamikus programozású beat tracker követi. Ha egy állandó BPM minden
+   ütésre 30 ms-on belül illeszkedik, állandó rács lesz; ha a zenekar tempója
+   ingadozik (klikk nélküli élő felvétel), *követő ütemrács*, ütésenkénti
+   időpontokkal, így a kvantálás a dal végén is pontos.
+2. *Expert = a valódi pengetések.* A HTDemucs guitar stemen SuperFlux
+   onset-detektálás fut, 2 ms-os burkológörbével pontosítva. A gyenge, rácson
+   kívüli csúcsokat (dob/cin áthallás, pengetési textúra) eldobja.
+3. *Sávok = relatív hangmagasság.* Hangonként harmonikus-összeg
+   hangmagasság-becslés; a mélyebb hang balra, a magasabb jobbra kerül, az
+   ismételt hang ugyanabban a sávban marad, felfelé lépés soha nem megy balra.
+   Alternatíva: ütemhez kötött *ritmusminta* (könnyen tanulható, nem
+   hangmagasság-hű), vagy a régi *hangszín-sávok*.
+4. *Sustain* ott, ahol a hang tényleg kicseng, a következő note előtt
+   rácsnyi szünettel.
+5. *Sűrűség* (EXPERT / HARD / MEDIUM / EASY): a ritkítás az erős és ütemre
+   eső pengetéseket tartja meg (leütés > ütés > nyolcad > tizenhatod).
+
+**AI hangjegy-felismerés (Basic Pitch).** Az AUTO ablak alapértelmezett
+forrása a Spotify [Basic Pitch](https://github.com/spotify/basic-pitch)
+neurális hangjegy-felismerője a Demucs gitár stemen. Polifon: hangonként
+kezdetet, hangmagasságot és valódi hosszt ad. Az egyszerre megszólaló
+akkordhangokból egy pengetés lesz (a hangmagasság a legmélyebb erős hang, a
+sustain a leghosszabb kicsengés). A 0066-os dalon a DSP-onsetek kb. 42%-a, a
+Basic Pitch onsetjeinek kb. 68%-a esik a tizenhatod rácsra hasonló
+mennyiségnél. Egy háromperces dal kb. 20–40 mp CPU-n; az eredmény a
+`.stem_cache/.../basic_pitch.json`-ba kerül, utána azonnali.
+
+A Basic Pitch csak Python 3.8–3.11-en fut, ezért külön Python 3.10
+környezetben (`.basic_pitch_env`, gitignore-olva) indul. Ugyanez a szkript a
+Demucs-t (CPU-s PyTorch-csal) is ide telepíti; az editor a Demucs-t sorban a
+GUI venv-ben, ebben a környezetben, a venv alap-Pythonjában, a Scripts
+mappákban és a PATH-on keresi. Egyszeri telepítés a PC-n (admin jog nélkül,
+`uv` tölti le a Pythont; újrafuttatva csak a hiányzót pótolja, kb. 400 MB):
+
+```powershell
+.\venv\Scripts\python.exe tools\setup_basic_pitch.py
+```
+
+Más környezet is megadható a `BASIC_PITCH_PYTHON` környezeti változóval. A
+gyors DSP források („Gitár stem, gyors DSP”, „Teljes mix”) továbbra is
+elérhetők.
+
+Tartomány: egész dal, loop, kijelölés, kurzortól, látható rész; hozzáadás
+vagy csere. A párbeszédablak alján élő becslés látszik a note-számról.
+Minden generálás egyetlen `Ctrl+Z`-vel visszavonható. Új chartnál a tempót az
+editor már megnyitáskor felismeri a háttérben.
+
+A Demucs futása megszakítható (`Esc`), valódi százalékos haladást mutat, a
+kimenete a `.stem_cache/htdemucs_6s/<dal>-<hash>/demucs.log` fájlba kerül.
+A cache mappanév az elérési útból számolt hash-t is tartalmaz, így két
+almappa azonos nevű száma nem ütközik. A zene melletti guitar/no_guitar stem
+csak akkor érvényes, ha nem régebbi a masternél és ugyanolyan hosszú; egyébként
+újra elkészül.
+
+**Borító (`F3` vagy kép ráhúzása):** fájlválasztó (PC), kép a Songs mappából,
+vagy az MP3/FLAC-ba ágyazott albumborító. A kép középre vágva, 400×400-as
+`<dal>.cover.png`-ként a zene mellé kerül, a chartban `"cover"` mezővel.
+
+**Próbajáték (`P`):** a valódi `HarleycasterSoloGame` fut a szerkesztett
+charttal, a szervizmenüben beállított nehézséggel (változtatható), a dal
+elejéről vagy a kurzor előtt 2 mp-ről. Az `F9` előnézet ugyanazt a ritkítást
+mutatja, amit a játék az adott nehézségen alkalmaz.
+
+**Biztonság:** 90 másodpercenként automatikus mentés
+(`<dal>.chart.autosave.json`), amit a következő megnyitáskor felajánl;
+mentéskor az előző chart `<dal>.chart.json.bak` lesz. Egyik sem illeszkedik a
+játék `*.chart.json` mintájára.
+
+**Chart-formátum:** a `format_version` 1 marad, a meglévő mezők és a note-ok
+`raw_*` értékei változatlanok. Új, opcionális mezők: `artist`, `cover`,
+`duration` (mp, a runtime nem-WAV zenéknél ezt használja), `sections`
+(`[{time_ms, name}]`) és `beat_times_ms` (követő ütemrács). Ismeretlen mezőket
+az editor mentéskor megőriz. A kvantálás mindig megőrzi a feljátszott
+`raw_time_ms` és `raw_duration_ms` értékeket, így BPM, rács vagy késleltetés
+módosítása után az `R` veszteség nélkül újraszámol. Az automatikus és az
+egérrel tett note-ok nyers ideje késleltetéssel korrigált, így az
+újrakvantálás őket nem tolja el.
 
 Navigáció: `↑`/`↓` mozgás, `Enter` kiválaszt, `Esc` vissza/kilépés (a
 főmenüből kilépve, vagy a Hiscore szerkesztésből közvetlenül is, a program

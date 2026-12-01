@@ -11,6 +11,7 @@ from service_menu import ServiceMenuController
 from minigame_settings import MinigameSettingsManager
 from munchies_abduction import MunchiesAbductionGame
 from harleycaster_solo import HarleycasterAssetError, HarleycasterSoloGame
+from harleycaster_lobby import discover_lobby_songs, HarleycasterLobbyAudio
 from video_catalog import resolve_serial_video_name
 from mock_mode_audio import MockModeAudio
 from game_modes import (
@@ -43,6 +44,8 @@ class AppState(Enum):
     LOGO = auto()
     BEAT_SCORE = auto()
     SERVICE_MENU = auto()
+    HARLEYCASTER_LOBBY = auto()
+    HARLEYCASTER_GAME_LOADING = auto()
     PUFF_LOADING = auto()
     MINIGAME = auto()
     PNG_VIDEO = auto()
@@ -52,7 +55,8 @@ class StateMachine:
     FINAL_SCORES_DURATION_SEC = 8.0  # ugyanaz a buvos 8 mp
 
     # Attract-mode loop: Logo -> Press Play -> Special Thanks -> Press Play
-    # -> Hiscore -> Press Play -> Beat This Score -> elolrol. Barmely
+    # -> Hiscore -> Press Play -> Beat This Score -> Press Play
+    # -> Puff highscore -> Press Play -> elolrol. Barmely
     # pontjan a Start kilepteti SCORE-ba. Az idozitesek finomithatok, ha
     # eles kepen nem stimmelnek.
     ATTRACT_SEQUENCE = [
@@ -63,7 +67,11 @@ class StateMachine:
         (AppState.HIGHSCORE, 8.0),
         (AppState.PRESS_START, 8.0),
         (AppState.BEAT_SCORE, 8.0),
+        (AppState.PRESS_START, 8.0),
+        (AppState.HIGHSCORE, 8.0),
+        (AppState.PRESS_START, 8.0),
     ]
+    PUFF_ATTRACT_INDEX = len(ATTRACT_SEQUENCE) - 2
     # Game over utan (nem a bootnal es nem a kezi ATTRACT triggernel) a
     # loop ne a Logoval, hanem az elso Press Play-jel kezdodjon ujra.
     ATTRACT_INDEX_AFTER_GAMEOVER = next(
@@ -84,6 +92,9 @@ class StateMachine:
     SUMMARY_DONE_RETRY_SEC = 0.25
     SUMMARY_DONE_RETRY_WINDOW_SEC = 3.0
     MODE_CONFIRM_DURATION_SEC = 2.25
+    MAYHEM_CELEBRATION_SEC = 3.0
+    MAYHEM_DONE_RETRY_SEC = 0.25
+    MAYHEM_DONE_RETRY_WINDOW_SEC = 3.0
     # Pontosan a Munchies intro cim-animaciojanak hossza. A nehez, szinkron
     # assetload csak a smoothstep scale-in befejezese utan indul el.
     PUFF_LOADING_TITLE_SEC = 1.0
@@ -188,6 +199,11 @@ class StateMachine:
         self.mayhem_super_lit = False
         self.mayhem_stage_ends_at = 0.0
         self.mayhem_bonus_seconds = 0
+        self.mayhem_jackpot_points = 0
+        self.mayhem_outcome = ""
+        self._mayhem_pending = None
+        self._mayhem_last_completed = None
+        self._mayhem_done_pending = None
 
         self.munchies_challenge_active = False
         self.munchies_challenge_phase = ""
@@ -211,9 +227,28 @@ class StateMachine:
         self._active_minigame_kind = None
         self._preloaded_minigame = None
         self._preloaded_harleycaster = None
+        self.harleycaster_songs = ()
+        self.harleycaster_song_index = 0
+        self.harleycaster_previous_song_index = None
+        self.harleycaster_lobby_slide_direction = 1
+        self.harleycaster_lobby_slide_started_at = 0.0
+        self.harleycaster_lobby_focus = "song"
+        self.harleycaster_lobby_view = "songs"
+        self.harleycaster_lobby_transition_kind = None
+        self.harleycaster_lobby_transition_started_at = 0.0
+        self.harleycaster_lobby_difficulty = self.minigame_settings.get_difficulty(
+            "harleycaster_solo"
+        )
+        self.harleycaster_selected_chart = None
+        self.harleycaster_player_results = {}
+        self.highscore_new_index = None
+        self._harleycaster_competition_locked = False
+        self._harleycaster_lobby_hardware_mask = 0
+        self._harleycaster_lobby_audio = HarleycasterLobbyAudio()
         self._puff_loading_started_at = 0.0
         self._puff_loading_presented = False
         self._puff_loading_attempted = False
+        self.puff_intro_sound_busy = lambda: False
         self.last_minigame_result = None
         self._minigame_last_tick = 0.0
         self._minigame_session = None
@@ -394,6 +429,10 @@ class StateMachine:
             return
 
         if event.kind == "GAME_START":
+            self.harleycaster_player_results = {}
+            self.highscore_new_index = None
+            self._harleycaster_competition_locked = False
+            self._cancel_mayhem_presentation()
             mode_id, player_count = event.args
             self.active_player_count = player_count
             self.game_mode_availability_mask = availability_mask_for_players(
@@ -453,10 +492,17 @@ class StateMachine:
             self.pending_highscore_player = winner
             self._pending_game_over = True
             self._final_scores_end_time = time.time() + self.FINAL_SCORES_DURATION_SEC
-            self.state = AppState.FINAL_SCORES
+            self._harleycaster_competition_locked = False
+            if (self.running_arcade_game == ARCADE_PUFF_N_RIFF
+                    and self.active_player_count == 1):
+                self._resolve_after_summary()
+            else:
+                self.state = AppState.FINAL_SCORES
             return
 
         if event.kind == "MAYHEM_PLAYER":
+            self._cancel_mayhem_presentation()
+            self.mayhem_outcome = ""
             self.mayhem_active = True
             self.mayhem_phase = "WAITING FOR BALLS"
             self.current_player = event.args[0]
@@ -473,6 +519,7 @@ class StateMachine:
             return
 
         if event.kind == "MAYHEM_STAGE":
+            self._cancel_mayhem_presentation()
             player_num, stage, seconds, required = event.args
             self.mayhem_active = True
             self.mayhem_phase = "STAGE"
@@ -498,8 +545,45 @@ class StateMachine:
             self.mayhem_super_lit = True
             return
 
+        if event.kind == "MAYHEM_TRANSITION":
+            session, phase, player_num, stage, points = event.args
+            if not self.mayhem_active or self.state not in (AppState.SCORE, AppState.PNG_VIDEO):
+                return
+            if session == self._mayhem_last_completed:
+                self._send_minigame_line(f"MAYHEM_DONE,{session}")
+                return
+            if self._mayhem_pending is not None and self._mayhem_pending[0] == session:
+                return  # Firmware retry must not restart the clip or text timer.
+            self._cancel_mayhem_presentation()
+            if self.state == AppState.PNG_VIDEO and self.png_video_player is not None:
+                self.png_video_player.stop()
+            self.state = AppState.SCORE
+            self.current_player = player_num
+            self.mayhem_stage = stage
+            self.mayhem_phase = phase
+            self.mayhem_jackpot_points = points
+            self._mayhem_pending = (session, phase, time.monotonic() + self.MAYHEM_CELEBRATION_SEC)
+            if phase == "INTRO":
+                video_name = (
+                    resolve_serial_video_name(f"Multiball{stage}", self.png_video_player.clip_names)
+                    if self.png_video_player is not None else None
+                )
+                if video_name is not None and self.png_video_player.start(video_name):
+                    self.state = AppState.PNG_VIDEO
+                else:
+                    print(f"[mayhem] intro unavailable, stage={stage}; releasing firmware")
+                    self._complete_mayhem_presentation()
+            return
+
+        if event.kind == "MAYHEM_ACK":
+            if self._mayhem_done_pending is not None and self._mayhem_done_pending[0] == event.args[0]:
+                self._mayhem_done_pending = None
+            return
+
         if event.kind == "MAYHEM_STAGE_END":
-            stage, jackpots, bonus_seconds = event.args
+            self._cancel_mayhem_presentation()
+            stage, jackpots, bonus_seconds = event.args[:3]
+            self.mayhem_outcome = event.args[3] if len(event.args) > 3 else ""
             self.mayhem_phase = "BALLS RETURNING"
             self.mayhem_stage = stage
             self.mayhem_jackpots = jackpots
@@ -512,6 +596,7 @@ class StateMachine:
             return
 
         if event.kind == "MAYHEM_FINISH":
+            self._cancel_mayhem_presentation()
             winner = event.args[0]
             self.mayhem_active = False
             self.final_scores = dict(self.players)
@@ -535,8 +620,6 @@ class StateMachine:
             return
 
         if event.kind == "MUNCHIES_INPUT":
-            if self.state != AppState.MINIGAME or self.minigame is None:
-                return
             session, sequence, mask = event.args
             if session != self._minigame_session:
                 return
@@ -547,6 +630,19 @@ class StateMachine:
                 if delta == 0 or delta >= 0x8000:
                     return
             self._minigame_last_input_seq = sequence
+            if self.state == AppState.HARLEYCASTER_LOBBY:
+                previous = self._harleycaster_lobby_hardware_mask
+                self._harleycaster_lobby_hardware_mask = mask
+                rising = mask & ~previous
+                if rising & 0x01:
+                    self._navigate_harleycaster_lobby(-1)
+                if rising & 0x02:
+                    self._navigate_harleycaster_lobby(1)
+                if rising & 0x04:
+                    self._toggle_harleycaster_lobby_focus()
+                return
+            if self.state != AppState.MINIGAME or self.minigame is None:
+                return
             self.minigame.set_hardware_input(mask)
             return
 
@@ -559,7 +655,12 @@ class StateMachine:
                 except (TypeError, ValueError):
                     pass
             if (
-                self.state in (AppState.MINIGAME, AppState.PUFF_LOADING)
+                self.state in (
+                    AppState.HARLEYCASTER_LOBBY,
+                    AppState.HARLEYCASTER_GAME_LOADING,
+                    AppState.PUFF_LOADING,
+                    AppState.MINIGAME,
+                )
                 and (session is None or session == self._minigame_session)
             ):
                 print(
@@ -627,6 +728,8 @@ class StateMachine:
                 AppState.SUMMARY, AppState.HIGHSCORE, AppState.NAME_ENTRY,
                 AppState.PRESS_START, AppState.SPECIAL_THANKS, AppState.LOGO,
                 AppState.BEAT_SCORE, AppState.SERVICE_MENU,
+                AppState.HARLEYCASTER_LOBBY,
+                AppState.HARLEYCASTER_GAME_LOADING,
                 AppState.PUFF_LOADING,
                 AppState.MINIGAME,
                 AppState.PNG_VIDEO,
@@ -810,7 +913,9 @@ class StateMachine:
                 self._pending_game_over = False
 
         elif event.kind == "FLIPPER_LEFT":
-            if self.state == AppState.PLAYER_SELECT and not self.mode_confirm_active:
+            if self.state == AppState.HARLEYCASTER_LOBBY:
+                self._navigate_harleycaster_lobby(-1)
+            elif self.state == AppState.PLAYER_SELECT and not self.mode_confirm_active:
                 if self.arcade_menu_active:
                     self.selected_arcade_game = step_arcade_game(
                         self.selected_arcade_game, -1
@@ -826,7 +931,9 @@ class StateMachine:
                 self.name_entry.prev_char()
 
         elif event.kind == "FLIPPER_RIGHT":
-            if self.state == AppState.PLAYER_SELECT and not self.mode_confirm_active:
+            if self.state == AppState.HARLEYCASTER_LOBBY:
+                self._navigate_harleycaster_lobby(1)
+            elif self.state == AppState.PLAYER_SELECT and not self.mode_confirm_active:
                 if self.arcade_menu_active:
                     self.selected_arcade_game = step_arcade_game(
                         self.selected_arcade_game, 1
@@ -842,7 +949,9 @@ class StateMachine:
                 self.name_entry.next_char()
 
         elif event.kind == "PLAYER_PRESS":
-            if (self.state == AppState.PLAYER_SELECT
+            if self.state == AppState.HARLEYCASTER_LOBBY:
+                self._toggle_harleycaster_lobby_focus()
+            elif (self.state == AppState.PLAYER_SELECT
                     and self.arcade_menu_active
                     and not self.mode_confirm_active):
                 self.arcade_menu_active = False
@@ -853,7 +962,9 @@ class StateMachine:
                 self.name_entry.confirm()
 
         elif event.kind == "START":
-            if self.state == AppState.NAME_ENTRY:
+            if self.state == AppState.HARLEYCASTER_LOBBY:
+                self._confirm_harleycaster_lobby()
+            elif self.state == AppState.NAME_ENTRY:
                 self.name_entry.skip()
             elif self.state == AppState.PLAYER_SELECT:
                 # PC-s mockban az Arduino GAME_MODE_CONFIRM -> 1.6 s nyugalmi
@@ -906,9 +1017,17 @@ class StateMachine:
                 self._enter_attract_loop()
 
         elif event.kind == "SERVICE_MENU_ENTER":
+            if self.mayhem_active:
+                self._cancel_mayhem_presentation()
+                self.mayhem_active = False
             # Titkos szerviz menu (Ctrl+M) - csak nyugalmi/attract
             # allapotokbol nyithato, jatek kozben nem.
-            if self.state in (AppState.MINIGAME, AppState.PUFF_LOADING):
+            if self.state in (
+                AppState.HARLEYCASTER_LOBBY,
+                AppState.HARLEYCASTER_GAME_LOADING,
+                AppState.PUFF_LOADING,
+                AppState.MINIGAME,
+            ):
                 self._abort_minigame()
             if self.state in self.SERVICE_MENU_ALLOWED_STATES:
                 self._in_attract_loop = False
@@ -955,7 +1074,12 @@ class StateMachine:
                 )
                 return
             if (session is not None and session == self._minigame_session
-                    and self.state in (AppState.PUFF_LOADING, AppState.MINIGAME)):
+                    and self.state in (
+                        AppState.HARLEYCASTER_LOBBY,
+                        AppState.HARLEYCASTER_GAME_LOADING,
+                        AppState.PUFF_LOADING,
+                        AppState.MINIGAME,
+                    )):
                 # Retries must not restart loading or falsely acknowledge it.
                 self._send_minigame_line(f"MG_ALIVE,{session}")
                 if self.state == AppState.MINIGAME:
@@ -977,7 +1101,15 @@ class StateMachine:
             self._puff_loading_presented = False
             self._puff_loading_attempted = False
             self._in_attract_loop = False
-            self.state = AppState.PUFF_LOADING
+            self._harleycaster_lobby_audio.stop_preview(0)
+            if self._harleycaster_competition_locked:
+                # All players in this competition replay the same selection.
+                # Assets are already decoded, so skip title, lobby and loader.
+                self._puff_loading_presented = True
+                self._puff_loading_started_at = time.monotonic()
+                self.state = AppState.HARLEYCASTER_GAME_LOADING
+            else:
+                self.state = AppState.PUFF_LOADING
 
         elif event.kind == "MUNCHIES_START":
             session = event.args[0] if event.args else None
@@ -1054,6 +1186,8 @@ class StateMachine:
                     self.state = AppState.SCORE
 
         elif event.kind == "VIDEO":
+            if self.mayhem_active and self.mayhem_phase in ("INTRO", "JACKPOT", "VICTORY"):
+                return  # Keep the transition intact while physical play continues.
             requested_name = str(event.args[0])
 
             # Ufo10..13 = az UFO "pontlopas" videoja. Az uj firmware elotte
@@ -1126,6 +1260,42 @@ class StateMachine:
     def _send_ufo_wheel_done(self, session: int) -> bool:
         return self._send_minigame_line(f"WHEEL_DONE,{session}")
 
+    def _cancel_mayhem_presentation(self):
+        pending = getattr(self, "_mayhem_pending", None)
+        if pending is not None and pending[1] == "INTRO":
+            if self.png_video_player is not None:
+                self.png_video_player.stop()
+            if self.state == AppState.PNG_VIDEO:
+                self.state = AppState.SCORE
+        self._mayhem_pending = None
+        self._mayhem_done_pending = None
+
+    def _complete_mayhem_presentation(self):
+        pending = self._mayhem_pending
+        if pending is None:
+            return
+        session = pending[0]
+        self._mayhem_pending = None
+        self._mayhem_last_completed = session
+        self.state = AppState.SCORE
+        now = time.monotonic()
+        self._mayhem_done_pending = (session, now + self.MAYHEM_DONE_RETRY_WINDOW_SEC, now)
+        self._service_mayhem_protocol(now)
+
+    def _service_mayhem_protocol(self, now):
+        pending = getattr(self, "_mayhem_pending", None)
+        if pending is not None and pending[1] != "INTRO" and now >= pending[2]:
+            self._complete_mayhem_presentation()
+        done = getattr(self, "_mayhem_done_pending", None)
+        if done is None:
+            return
+        session, deadline, next_send = done
+        if now >= deadline:
+            self._mayhem_done_pending = None
+        elif now >= next_send:
+            self._send_minigame_line(f"MAYHEM_DONE,{session}")
+            self._mayhem_done_pending = (session, deadline, now + self.MAYHEM_DONE_RETRY_SEC)
+
     def _handle_minigame_sound(self, name: str):
         """Forward gameplay outcomes to the cabinet light controller."""
         session = self._minigame_session
@@ -1138,8 +1308,101 @@ class StateMachine:
         elif name == "collection_complete":
             self._send_minigame_line(f"MG_COLLECTION,{session}")
 
+    @property
+    def harleycaster_current_song(self):
+        if not self.harleycaster_songs:
+            return None
+        index = self.harleycaster_song_index % len(self.harleycaster_songs)
+        return self.harleycaster_songs[index]
+
+    @property
+    def harleycaster_difficulty_label(self):
+        return self.minigame_settings.LEVEL_LABELS[
+            self.minigame_settings.clamp(self.harleycaster_lobby_difficulty)
+        ]
+
+    def _open_harleycaster_lobby(self):
+        try:
+            self.harleycaster_songs = discover_lobby_songs()
+        except HarleycasterAssetError as exc:
+            print(f"[harleycaster] lobby nem indithato: {exc}")
+            self.party_message = "HARLEYCASTER ASSET ERROR"
+            self.party_message_until = time.time() + 4.0
+            if self._minigame_session is not None:
+                self._send_minigame_line(f"MG_BUSY,{self._minigame_session}")
+            self._abort_minigame()
+            return
+        self.harleycaster_song_index = 0
+        self.harleycaster_previous_song_index = None
+        self.harleycaster_lobby_slide_direction = 1
+        self.harleycaster_lobby_slide_started_at = time.monotonic()
+        self.harleycaster_lobby_focus = "song"
+        self.harleycaster_lobby_view = "songs"
+        self.harleycaster_lobby_transition_kind = None
+        self.harleycaster_lobby_transition_started_at = 0.0
+        self.harleycaster_lobby_difficulty = self.minigame_settings.get_difficulty(
+            "harleycaster_solo"
+        )
+        self._harleycaster_lobby_hardware_mask = 0
+        song = self.harleycaster_current_song
+        self.harleycaster_selected_chart = song.chart_path if song else None
+        self.state = AppState.HARLEYCASTER_LOBBY
+        self._harleycaster_lobby_audio.request_preview(song)
+
+    def _navigate_harleycaster_lobby(self, direction):
+        direction = -1 if direction < 0 else 1
+        if self.harleycaster_lobby_view == "difficulty":
+            self.harleycaster_lobby_difficulty = self.minigame_settings.clamp(
+                self.harleycaster_lobby_difficulty + direction
+            )
+        elif self.harleycaster_songs:
+            self.harleycaster_previous_song_index = self.harleycaster_song_index
+            self.harleycaster_song_index = (
+                self.harleycaster_song_index + direction
+            ) % len(self.harleycaster_songs)
+            self.harleycaster_lobby_slide_direction = direction
+            self.harleycaster_lobby_slide_started_at = time.monotonic()
+            self.harleycaster_selected_chart = (
+                self.harleycaster_current_song.chart_path
+            )
+            self._harleycaster_lobby_audio.request_preview(
+                self.harleycaster_current_song
+            )
+        self._harleycaster_lobby_audio.navigate(direction)
+
+    def _toggle_harleycaster_lobby_focus(self):
+        if self.harleycaster_lobby_view == "difficulty":
+            self.harleycaster_lobby_view = "songs"
+            self.harleycaster_lobby_focus = "song"
+            self.harleycaster_lobby_transition_kind = "exit"
+            self.harleycaster_lobby_transition_started_at = time.monotonic()
+            self._harleycaster_lobby_audio.select()
+
+    def _confirm_harleycaster_lobby(self):
+        song = self.harleycaster_current_song
+        if song is None:
+            self._abort_minigame()
+            return
+        self.harleycaster_selected_chart = song.chart_path
+        if self.harleycaster_lobby_view == "songs":
+            self.harleycaster_lobby_view = "difficulty"
+            self.harleycaster_lobby_focus = "difficulty"
+            self.harleycaster_lobby_transition_kind = "enter"
+            self.harleycaster_lobby_transition_started_at = time.monotonic()
+            self._harleycaster_lobby_audio.select()
+            return
+        self._puff_loading_started_at = 0.0
+        self._puff_loading_presented = False
+        self._puff_loading_attempted = False
+        self._harleycaster_lobby_audio.select()
+        self._harleycaster_lobby_audio.stop_preview(220)
+        self._harleycaster_competition_locked = self.active_player_count > 1
+        self.state = AppState.HARLEYCASTER_GAME_LOADING
+
     def _abort_minigame(self):
+        self._harleycaster_competition_locked = False
         self._disarm_minigame_heartbeat()
+        self._harleycaster_lobby_audio.stop_preview(180)
         aborted = self.minigame
         self.minigame = None
         if aborted is not None:
@@ -1169,7 +1432,12 @@ class StateMachine:
         session = self._minigame_session
         if (
             session is not None
-            and self.state in (AppState.MINIGAME, AppState.PUFF_LOADING)
+            and self.state in (
+                AppState.HARLEYCASTER_LOBBY,
+                AppState.HARLEYCASTER_GAME_LOADING,
+                AppState.PUFF_LOADING,
+                AppState.MINIGAME,
+            )
             and now >= self._minigame_next_heartbeat
         ):
             self._send_minigame_line(f"MG_ALIVE,{session}")
@@ -1260,7 +1528,10 @@ class StateMachine:
                 self._arm_summary_done_retry()
 
     def _enter_attract_loop(self, start_index=0):
+        self._cancel_mayhem_presentation()
+        self.mayhem_active = False
         self._mock_mode_audio.stop_selector()
+        self._harleycaster_lobby_audio.stop_preview(180)
         self.highscore_manager = self.score_manager
         self.highscore_title = "HIGHSCORES"
         self.name_entry_title = None
@@ -1274,6 +1545,14 @@ class StateMachine:
 
     def _goto_attract_step(self):
         state, duration = self.ATTRACT_SEQUENCE[self._attract_index]
+        if state == AppState.HIGHSCORE:
+            if self._attract_index == self.PUFF_ATTRACT_INDEX:
+                self.highscore_manager = self.puff_score_manager
+                self.highscore_title = "PUFF 'N' RIFF HIGHSCORES"
+            else:
+                self.highscore_manager = self.score_manager
+                self.highscore_title = "HIGHSCORES"
+            self.highscore_new_index = None
         self.state = state
         self._attract_state_end_time = time.time() + duration
 
@@ -1283,6 +1562,10 @@ class StateMachine:
             self.service_menu.tick(protocol_now)
         self._service_minigame_protocol(protocol_now)
         self._service_summary_protocol(protocol_now)
+        self._service_mayhem_protocol(protocol_now)
+
+        if self.state == AppState.HARLEYCASTER_LOBBY:
+            self._harleycaster_lobby_audio.update()
 
         if (
             self._mock_mode_start_pending
@@ -1310,23 +1593,35 @@ class StateMachine:
 
         if self.state == AppState.PUFF_LOADING and self._puff_loading_presented:
             loading_elapsed = time.monotonic() - self._puff_loading_started_at
-            if (
-                not self._puff_loading_attempted
-                and loading_elapsed >= self.PUFF_LOADING_ARM_SEC
-            ):
+            if (loading_elapsed >= self.PUFF_LOADING_TITLE_SEC
+                    and not self.puff_intro_sound_busy()):
+                self._open_harleycaster_lobby()
+
+        if (
+            self.state == AppState.HARLEYCASTER_GAME_LOADING
+            and self._puff_loading_presented
+        ):
+            if not self._puff_loading_attempted:
                 self._puff_loading_attempted = True
                 try:
-                    if self._preloaded_harleycaster is None:
+                    selected_chart = self.harleycaster_selected_chart
+                    preloaded_chart = getattr(
+                        self._preloaded_harleycaster, "chart_path", selected_chart
+                    )
+                    chart_changed = (
+                        self._preloaded_harleycaster is not None
+                        and selected_chart is not None
+                        and preloaded_chart is not None
+                        and str(preloaded_chart) != str(selected_chart)
+                    )
+                    if self._preloaded_harleycaster is None or chart_changed:
                         self._preloaded_harleycaster = HarleycasterSoloGame(
-                            difficulty=self.minigame_settings.get_difficulty(
-                                "harleycaster_solo"
-                            )
+                            chart_path=selected_chart,
+                            difficulty=self.harleycaster_lobby_difficulty,
                         )
                     else:
                         self._preloaded_harleycaster.set_difficulty(
-                            self.minigame_settings.get_difficulty(
-                                "harleycaster_solo"
-                            )
+                            self.harleycaster_lobby_difficulty
                         )
                 except HarleycasterAssetError as exc:
                     print(f"[harleycaster] nem indithato: {exc}")
@@ -1338,11 +1633,7 @@ class StateMachine:
                     self._abort_minigame()
                     return
 
-            if (
-                self._preloaded_harleycaster is not None
-                and time.monotonic() - self._puff_loading_started_at
-                    >= self.PUFF_LOADING_MIN_SEC
-            ):
+            if self._preloaded_harleycaster is not None:
                 self.minigame = self._preloaded_harleycaster
                 self._preloaded_harleycaster = None
                 if hasattr(self.minigame, "set_challenge_player"):
@@ -1368,6 +1659,8 @@ class StateMachine:
                 puff = self._active_minigame_kind == "harleycaster_solo"
                 result = self.minigame.result_dict()
                 self.last_minigame_result = result
+                if puff:
+                    self.harleycaster_player_results[self.current_player] = dict(result)
                 bonus = result["total_bonus"]
                 self.players[self.current_player] += bonus
                 if self._minigame_session is not None:
@@ -1417,6 +1710,9 @@ class StateMachine:
         if self.state == AppState.PNG_VIDEO and self.png_video_player is not None:
             self.png_video_player.update()
             if self.png_video_player.finished:
+                if self._mayhem_pending is not None and self._mayhem_pending[1] == "INTRO":
+                    self._complete_mayhem_presentation()
+                    return
                 if self._ufo_wheel_pending is not None:
                     session, result, phase = self._ufo_wheel_pending
                     if phase == "wheel" and result in ("EXTRABALL", "HURRYUP"):
@@ -1480,6 +1776,19 @@ class StateMachine:
 
         elif self.state == AppState.NAME_ENTRY:
             if self.name_entry.done:
+                if self.name_entry.skipped:
+                    self.highscore_new_index = None
+                    self._pending_highscore_check = None
+                    self._pending_game_over = False
+                    self._send_exit_to_firmware("Exit")
+                    self._enter_attract_loop(self.ATTRACT_INDEX_AFTER_GAMEOVER)
+                    return
+                # Existing equal scores sort ahead of the newly appended one.
+                new_index = sum(
+                    entry["score"] >= self._pending_highscore_check
+                    for entry in self.highscore_manager.scores
+                )
+                self.highscore_new_index = new_index if new_index < 10 else None
                 self.highscore_manager.add_score(
                     self.name_entry.get_name(), self._pending_highscore_check
                 )
@@ -1513,7 +1822,13 @@ class StateMachine:
 
     def mark_puff_loading_presented(self):
         """Arm lazy loading only after the story image reached the display."""
-        if self.state != AppState.PUFF_LOADING or self._puff_loading_presented:
+        if (
+            self.state not in (
+                AppState.PUFF_LOADING,
+                AppState.HARLEYCASTER_GAME_LOADING,
+            )
+            or self._puff_loading_presented
+        ):
             return
         self._puff_loading_presented = True
         self._puff_loading_started_at = time.monotonic()

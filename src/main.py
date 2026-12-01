@@ -137,6 +137,7 @@ def main():
 
     gui = ScoreGUI()
     gui.acquire_display()   # induláskor is a GUI kapja a kijelzőt (attract-loop, nem VIDEO)
+    state.puff_intro_sound_busy = gui.puff_loading_title_sound_busy
     state.service_menu.particle_settings = gui.particle_settings  # particle_editor kepernyohoz
 
     # The caches must be built synchronously because Pi pygame Surface
@@ -337,6 +338,8 @@ def main():
                 gui.render_final_scores(
                     state.final_scores, state.final_player_count,
                     state.final_scores_title,
+                    harleycaster=state.highscore_manager is state.puff_score_manager,
+                    harleycaster_state=state,
                 )
             elif state.state == AppState.LOGO:
                 gui.render_logo()
@@ -344,13 +347,16 @@ def main():
                 gui.render_beat_score(state.score_manager.scores)
             elif state.state == AppState.HIGHSCORE:
                 gui.render_highscore(
-                    state.highscore_manager.scores, state.highscore_title
+                    state.highscore_manager.scores, state.highscore_title,
+                    harleycaster=state.highscore_manager is state.puff_score_manager,
+                    new_record_index=state.highscore_new_index,
                 )
             elif state.state == AppState.NAME_ENTRY:
                 gui.render_name_entry(
                     state.name_entry,
                     state.pending_highscore_player,
                     state.name_entry_title,
+                    harleycaster=state.highscore_manager is state.puff_score_manager,
                 )
             elif state.state == AppState.PRESS_START:
                 gui.render_press_start()
@@ -358,19 +364,28 @@ def main():
                 gui.render_special_thanks(state.thanks_manager.names)
             elif state.state == AppState.SERVICE_MENU:
                 gui.render_service_menu(state.service_menu)
+            elif state.state == AppState.HARLEYCASTER_LOBBY:
+                gui.render_harleycaster_lobby(state)
+            elif state.state == AppState.HARLEYCASTER_GAME_LOADING:
+                gui.render_harleycaster_lobby(state, loading=True)
             elif state.state == AppState.PUFF_LOADING:
                 gui.render_puff_loading(state)
             elif state.state == AppState.MINIGAME and state.minigame is not None:
                 state.minigame.draw(gui.screen)
             elif state.state == AppState.PNG_VIDEO:
                 png_video.draw(gui.screen)
+                if state.mayhem_active:
+                    gui.render_mayhem_overlay(state)
 
             # 5b. Folyamatban levo crossfade rarajzolasa, ha van (no-op, ha nincs)
             gui.draw_fade_overlay()
 
             # 5c. Kozponti, EGYETLEN flip/frame (a render_* fuggvenyek mar nem flip-elnek)
             gui.flip_display()
-            if state.state == AppState.PUFF_LOADING:
+            if state.state in (
+                AppState.PUFF_LOADING,
+                AppState.HARLEYCASTER_GAME_LOADING,
+            ):
                 # Csak a tenyleges display-flip utan engedjuk elindulni a
                 # szinkron Harleycaster assetbetoltest. Igy a fizikai kijelzon
                 # mar a tortenetkep marad kint a teljes varakozas alatt.

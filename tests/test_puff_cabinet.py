@@ -86,6 +86,10 @@ class PuffCabinetTests(unittest.TestCase):
         self.state.mark_puff_loading_presented()
         self.state._puff_loading_started_at -= 2
         self.state.tick()
+        self.state.handle_event(GameEvent("START"))
+        self.state.handle_event(GameEvent("START"))
+        self.state.mark_puff_loading_presented()
+        self.state.tick()
 
     def test_parser_supports_session_and_rejects_invalid_ids(self):
         self.assertEqual(parse_line("GUITAR_SOLO_START,65535"),
@@ -93,6 +97,47 @@ class PuffCabinetTests(unittest.TestCase):
         for value in ("0", "65536", "nope", "1,2"):
             self.assertIsNone(parse_line("GUITAR_SOLO_START," + value))
         self.assertEqual(parse_line("GUITAR_SOLO_START"), GameEvent("GUITAR_SOLO_START"))
+
+    def test_title_waits_for_intro_audio_before_opening_lobby(self):
+        self.state.puff_intro_sound_busy = lambda: True
+        self.state.handle_event(parse_line("GUITAR_SOLO_START,7"))
+        self.state.mark_puff_loading_presented()
+        self.state._puff_loading_started_at -= 30
+        self.state.tick()
+        self.assertEqual(self.state.state, AppState.PUFF_LOADING)
+        self.assertNotIn("MG_READY,7", self.reader.lines)
+        self.state.puff_intro_sound_busy = lambda: False
+        self.state.tick()
+        self.assertEqual(self.state.state, AppState.HARLEYCASTER_LOBBY)
+
+    def test_lobby_selects_song_and_difficulty_before_loading(self):
+        self.state.handle_event(parse_line("GUITAR_SOLO_START,7"))
+        self.state.mark_puff_loading_presented()
+        self.state._puff_loading_started_at -= 2
+        self.state.tick()
+        self.assertEqual(self.state.state, AppState.HARLEYCASTER_LOBBY)
+        original_index = self.state.harleycaster_song_index
+        original_difficulty = self.state.harleycaster_lobby_difficulty
+        with patch.object(self.state._harleycaster_lobby_audio, "navigate"), \
+                patch.object(self.state._harleycaster_lobby_audio, "select"):
+            self.state.handle_event(GameEvent("FLIPPER_RIGHT"))
+            self.assertNotEqual(
+                self.state.harleycaster_song_index, original_index
+            )
+            selected_chart = self.state.harleycaster_current_song.chart_path
+            self.state.handle_event(GameEvent("START"))
+            self.assertEqual(self.state.harleycaster_lobby_view, "difficulty")
+            self.state.handle_event(GameEvent("PLAYER_PRESS"))
+            self.assertEqual(self.state.harleycaster_lobby_view, "songs")
+            self.state.handle_event(GameEvent("START"))
+            self.state.handle_event(GameEvent("FLIPPER_RIGHT"))
+            self.assertEqual(
+                self.state.harleycaster_lobby_difficulty,
+                min(3, original_difficulty + 1),
+            )
+            self.state.handle_event(GameEvent("START"))
+        self.assertEqual(self.state.state, AppState.HARLEYCASTER_GAME_LOADING)
+        self.assertEqual(self.state.harleycaster_selected_chart, selected_chart)
 
     def test_loading_heartbeat_and_duplicate_start_do_not_ack_early(self):
         self.state.handle_event(parse_line("GUITAR_SOLO_START,7"))
@@ -103,7 +148,16 @@ class PuffCabinetTests(unittest.TestCase):
         self.state._minigame_next_heartbeat = 0
         self.state.tick()
         self.assertEqual(self.reader.lines[-1], "MG_ALIVE,7")
-        self.load()
+        self.state.mark_puff_loading_presented()
+        self.state._puff_loading_started_at -= 2
+        self.state.tick()
+        self.assertEqual(self.state.state, AppState.HARLEYCASTER_LOBBY)
+        self.state.handle_event(GameEvent("START"))
+        self.assertEqual(self.state.harleycaster_lobby_view, "difficulty")
+        self.state.handle_event(GameEvent("START"))
+        self.assertEqual(self.state.state, AppState.HARLEYCASTER_GAME_LOADING)
+        self.state.mark_puff_loading_presented()
+        self.state.tick()
         self.assertIn("MG_READY,7", self.reader.lines)
         self.assertEqual(self.state._minigame_session, 7)
         self.assertTrue(all(dt >= 0 for dt in self.game.dts))
@@ -116,6 +170,35 @@ class PuffCabinetTests(unittest.TestCase):
                      "MG_INPUT,7,1,0", "MG_INPUT,7,1,7", "MG_INPUT,6,2,7"):
             self.state.handle_event(parse_line(line))
         self.assertEqual(self.game.masks, [1, 5, 0])
+
+    def test_next_player_replays_locked_song_without_title_or_lobby(self):
+        self.load()
+        selected_chart = self.state.harleycaster_selected_chart
+        difficulty = self.state.harleycaster_lobby_difficulty
+        self.game.finished = True
+        self.state.tick()
+        self.state.handle_event(parse_line("MG_ACK,7"))
+        self.state.handle_event(parse_line("MUNCHIES_PLAYER,2"))
+        with patch.object(self.state, "_open_harleycaster_lobby") as lobby:
+            self.state.handle_event(parse_line("GUITAR_SOLO_START,8"))
+            self.assertEqual(self.state.state, AppState.HARLEYCASTER_GAME_LOADING)
+            self.state.tick()
+            lobby.assert_not_called()
+        self.assertEqual(self.state.state, AppState.MINIGAME)
+        self.assertIs(self.state.minigame, self.game)
+        self.assertEqual(self.game.player, 2)
+        self.assertEqual(self.state.harleycaster_selected_chart, selected_chart)
+        self.assertEqual(self.state.harleycaster_lobby_difficulty, difficulty)
+
+    def test_solo_skips_multiplayer_results_and_new_competition_unlocks_song(self):
+        self.state.handle_event(GameEvent("GAME_START", (GAME_ARCADE, 1)))
+        self.state.players[1] = 42000
+        self.state.handle_event(GameEvent("MUNCHIES_FINISH", (1,)))
+        self.assertEqual(self.state.state, AppState.NAME_ENTRY)
+        self.assertIs(self.state.highscore_manager, self.state.puff_score_manager)
+        self.state.handle_event(GameEvent("GAME_START", (GAME_ARCADE, 2)))
+        self.state.handle_event(GameEvent("GUITAR_SOLO_START", (9,)))
+        self.assertEqual(self.state.state, AppState.PUFF_LOADING)
 
     def test_two_players_complete_with_exact_scores_separate_highscores_and_ack(self):
         self.load()

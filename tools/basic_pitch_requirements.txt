@@ -1,0 +1,10 @@
+# AI tools of the guitar chart editor, installed into .basic_pitch_env
+# (Python 3.10) by tools/setup_basic_pitch.py:
+#  - Spotify Basic Pitch: neural note transcription of the guitar stem
+#  - Demucs (htdemucs_6s): separates the guitar stem from the song
+# On Windows this uses ONNX Runtime and the CPU build of PyTorch.
+basic-pitch[onnx]==0.4.0
+demucs>=4.0.1
+soundfile
+numpy<2          # Basic Pitch's bundled model converters need NumPy 1.x
+setuptools<70    # resampy (Basic Pitch) still imports pkg_resources

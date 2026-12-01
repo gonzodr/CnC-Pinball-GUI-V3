@@ -4,7 +4,7 @@ Vezérlés (a state_machine köti be a tényleges eseményekhez):
 - bal/jobb flipper: az aktuális pozíción lévő karakter előre/hátra léptetése
 - Player (P) gomb: az aktuális karakter megerősítése, ugrás a következőre
   (a 3. karakter után a név kész - `done` True lesz)
-- Start gomb: azonnali skip, a jelenlegi állással lezárja a nevet
+- Start gomb: kihagyás, a név és az eredmény mentése nélkül
 """
 
 ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -23,6 +23,7 @@ class NameEntryController:
         self.char_indices = [0] * self.length
         self.cursor = 0
         self.done = False
+        self.skipped = False
 
     def prev_char(self):
         if self.done:
@@ -46,7 +47,10 @@ class NameEntryController:
             self.done = True
 
     def skip(self):
-        """Start gomb: a jelenlegi állással azonnal lezárja a nevet."""
+        """Decline the record; only confirm() accepts an entry."""
+        if self.done:
+            return
+        self.skipped = True
         self.done = True
 
     def get_chars(self) -> list:

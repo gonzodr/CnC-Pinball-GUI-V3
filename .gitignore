@@ -40,3 +40,16 @@ build_joint_tmp*.js
 build_semmelweis_vintage.jsx
 finalize_semmelweis_animation.jsx
 .codex-remote-attachments/
+
+# Guitar chart editor: automatikus mentes, mentes elotti masolat, probajatek
+src/assets/GuitarHero/Songs/**/*.chart.autosave.json
+src/assets/GuitarHero/Songs/**/*.chart.json.bak
+src/assets/GuitarHero/Songs/**/.*.playtest.json
+.basic_pitch_env/
+
+# Helyi tervezesi forrasok, exportmasolatok es ellenorzo renderkepek.
+# A jatekhoz szukseges vegleges assetek a src/assets alatt verziozottak.
+/okletek/
+/PsychedelicJackpot_png_backup/
+/outputs/
+/*.log

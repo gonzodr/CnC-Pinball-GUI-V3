@@ -100,7 +100,7 @@ def parse_line(line: str) -> Optional[GameEvent]:
             player, stage, seconds, required = map(int, parts[1:5])
             if not 1 <= player <= 4 or not 1 <= stage <= 4:
                 return None
-            if not 1 <= seconds <= 120 or not 1 <= required <= 99:
+            if not 1 <= seconds <= 180 or not 1 <= required <= 99:
                 return None
             return GameEvent("MAYHEM_STAGE", (player, stage, seconds, required))
 
@@ -117,11 +117,31 @@ def parse_line(line: str) -> Optional[GameEvent]:
         elif cmd == "MAYHEM_SUPER_LIT" and len(parts) == 1:
             return GameEvent("MAYHEM_SUPER_LIT")
 
-        elif cmd == "MAYHEM_STAGE_END" and len(parts) == 4:
+        elif cmd == "MAYHEM_TRANSITION" and len(parts) == 6:
+            session, player, stage, points = map(int, (parts[1], *parts[3:6]))
+            phase = parts[2].upper()
+            if (not 1 <= session <= 0xFFFF or phase not in ("INTRO", "JACKPOT", "VICTORY")
+                    or not 1 <= player <= 4 or not 1 <= stage <= 4 or points < 0):
+                return None
+            return GameEvent(cmd, (session, phase, player, stage, points))
+
+        elif cmd == "MAYHEM_ACK" and len(parts) == 2:
+            session = int(parts[1])
+            if not 1 <= session <= 0xFFFF:
+                return None
+            return GameEvent(cmd, (session,))
+
+        elif cmd == "MAYHEM_STAGE_END" and len(parts) in (4, 5):
             stage, jackpots, bonus_seconds = map(int, parts[1:4])
             if not 1 <= stage <= 4 or jackpots < 0 or not 0 <= bonus_seconds <= 10:
                 return None
-            return GameEvent("MAYHEM_STAGE_END", (stage, jackpots, bonus_seconds))
+            args = (stage, jackpots, bonus_seconds)
+            if len(parts) == 5:
+                outcome = parts[4].upper()
+                if outcome not in ("WIN", "TIMEOUT"):
+                    return None
+                args += (outcome,)
+            return GameEvent("MAYHEM_STAGE_END", args)
 
         elif cmd == "MAYHEM_RESULT" and len(parts) == 3:
             player, total = map(int, parts[1:3])

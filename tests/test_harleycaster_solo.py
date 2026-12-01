@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import wave
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -18,6 +18,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import pygame
 
 from harleycaster_solo import (
+    CHEECH_BLINK_CLOSED_FROM,
+    CHEECH_BLINK_CLOSED_TO,
     COUNTDOWN_PLAYER_Y_OFFSET,
     GUITAR_DUCK_ATTACK_SECONDS,
     GUITAR_MISS_HOLD_SECONDS,
@@ -26,6 +28,12 @@ from harleycaster_solo import (
     GUITAR_STEM_VOLUME,
     HIT_Y,
     MISS_NOTE_FADE_SECONDS,
+    MISS_LIMIT,
+    PULLOUT_MUSIC_CUT_FRAME,
+    PULLOUT_PUFF_IMPACT_SECONDS,
+    PSYCHEDELIC_FADE_START_COMBO,
+    PSYCHEDELIC_FULL_COMBO,
+    RESULT_SECONDS,
     HarleycasterSoloGame,
     TRAVEL_TIME,
     load_chart,
@@ -84,11 +92,66 @@ class HarleycasterSoloTests(unittest.TestCase):
             game = HarleycasterSoloGame(chart, difficulty=0)
             game.press(0, 1.0)
             self.assertEqual(game.hits, 1)
-            self.assertEqual(game.score, 1000)
-            for _ in range(50):
+            self.assertEqual(game.score, 50000)
+            for _ in range(MISS_LIMIT):
                 game._miss()
             self.assertEqual(game.outcome, "UNPLUGGED")
-            self.assertEqual(game.misses, 50)
+            self.assertEqual(game.misses, MISS_LIMIT)
+
+    def test_each_difficulty_unplugs_only_when_its_miss_budget_is_exhausted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
+            game = HarleycasterSoloGame(chart)
+            for level, limit in ((-3, 25), (-2, 20), (-1, 15), (0, 10),
+                                 (1, 8), (2, 6), (3, 4)):
+                with self.subTest(level=level):
+                    game.set_difficulty(level)
+                    game.reset()
+                    for _ in range(limit - 1):
+                        game._miss()
+                    self.assertNotEqual(game.outcome, "UNPLUGGED")
+                    game._miss()
+                    self.assertEqual(game.outcome, "UNPLUGGED")
+                    self.assertEqual(game.misses, limit)
+
+    def test_combo_overdrive_uses_sparse_two_three_four_x_thresholds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = make_song(directory, [
+                {"time_ms": 1000, "lane": 0, "duration_ms": 0},
+            ])
+            for starting_combo, expected_combo, expected_multiplier in (
+                    (28, 29, 1), (29, 30, 2), (39, 40, 3), (49, 50, 4),
+                    (79, 80, 4)):
+                game = HarleycasterSoloGame(chart, difficulty=0)
+                game.combo = starting_combo
+                game.press(0, 1.0)
+                self.assertEqual(game.combo, expected_combo)
+                self.assertEqual(game._raw_score, 1000 * expected_multiplier)
+                self.assertEqual(game._combo_multiplier(), expected_multiplier)
+            game._miss()
+            self.assertEqual(game.combo, 0)
+            self.assertEqual(game._combo_multiplier(), 1)
+
+    def test_live_normalized_score_has_same_ceiling_for_short_and_long_songs(self):
+        for count in (8, 65):
+            with tempfile.TemporaryDirectory() as directory:
+                chart = make_song(directory, [
+                    {"time_ms": (i + 1) * 1500, "lane": i % 3}
+                    for i in range(count)
+                ])
+                game = HarleycasterSoloGame(chart)
+                for difficulty, ceiling in ((-3, 50000), (-2, 65000),
+                        (-1, 80000), (0, 100000), (1, 125000),
+                        (2, 150000), (3, 180000)):
+                    game.set_difficulty(difficulty)
+                    game.reset()
+                    previous = 0
+                    for note in game.notes:
+                        game.press(note.lane, note.at)
+                        self.assertGreater(game.score, previous)
+                        self.assertEqual(game.score, game.result_dict()["total_bonus"])
+                        previous = game.score
+                    self.assertEqual(game.score, ceiling)
 
     def test_hardware_mask_maps_left_shoot_right_on_rising_edges(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -199,9 +262,9 @@ class HarleycasterSoloTests(unittest.TestCase):
 
     def test_ae_anchor_math_preserves_amp_and_fret_hand_pivots(self):
         amp_left, amp_top = HarleycasterSoloGame._ae_top_left(
-            (193.5, 240.0), (554.5, 373.0), (44.2, 44.2))
+            (193.5, 240.0), (554.5, 398.0), (44.2, 44.2))
         self.assertAlmostEqual(amp_left, 468.973)
-        self.assertAlmostEqual(amp_top, 266.92)
+        self.assertAlmostEqual(amp_top, 291.92)
         parent = {
             "anchor": (298.0, 317.272727272727),
             "position": (295.0, 214.0),
@@ -221,14 +284,216 @@ class HarleycasterSoloTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
             game = HarleycasterSoloGame(chart, difficulty=0)
+            idle_frame, idle_spec = game._cheech_frame_and_spec()
+            self.assertIn(idle_frame, game.art["idle"])
+            self.assertIs(idle_spec, game.scene_layout["layers"]["Idle"])
+            self.assertEqual(len(game.art["idle"]), 60)
+            self.assertEqual(idle_spec["fps"], 30.0)
             game._miss()
             self.assertTrue(game._crawl_active)
             self.assertEqual(game._crawl_queue, 0)
+            crawl_frame, crawl_spec = game._cheech_frame_and_spec()
+            self.assertIs(crawl_frame, game.art["crawl"][0])
+            self.assertIs(crawl_spec, game.scene_layout["layers"]["Crawl"])
             for _ in range(24):
                 game._update_scene_animation(.1)
             self.assertFalse(game._crawl_active)
             self.assertEqual(game._crawl_frame_index, len(game.art["crawl"]) - 1)
-            self.assertAlmostEqual(game._crawl_display_progress, 1 / 50)
+            self.assertAlmostEqual(game._crawl_display_progress, 1 / MISS_LIMIT)
+            idle_frame, idle_spec = game._cheech_frame_and_spec()
+            self.assertIn(idle_frame, game.art["idle"])
+            self.assertIs(idle_spec, game.scene_layout["layers"]["Idle"])
+
+    def test_cheech_blinks_randomly_only_while_idle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
+            game = HarleycasterSoloGame(chart, difficulty=0)
+            game._cheech_blink_wait = .01
+            game._update_scene_animation(
+                .01 + (CHEECH_BLINK_CLOSED_FROM + CHEECH_BLINK_CLOSED_TO) / 2
+            )
+            self.assertTrue(game._cheech_blink_closed())
+
+            game._miss()
+            self.assertTrue(game._crawl_active)
+            self.assertFalse(game._cheech_blink_closed())
+            blink_wait = game._cheech_blink_wait
+            game._update_scene_animation(.5)
+            self.assertEqual(game._cheech_blink_wait, blink_wait)
+
+    def test_cheech_blink_overlay_keeps_idle_animation_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
+            game = HarleycasterSoloGame(chart, difficulty=0)
+            self.assertEqual(game.art["idle_blink"].get_size(), (640, 196))
+            self.assertEqual(game.art["idle_blink"].get_at((330, 78)).a, 255)
+            self.assertEqual(game.art["idle_blink"].get_at((10, 10)).a, 0)
+
+    def test_ornate_hud_uses_live_values_and_large_scores_fit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
+            game = HarleycasterSoloGame(chart, difficulty=0)
+            hud = game.scene_layout["hud"]
+            self.assertEqual(game.art["hud_combo"].get_size(), (116, 350))
+            self.assertEqual(game.art["hud_score"].get_size(), (176, 88))
+            self.assertEqual(game.art["hud_miss"].get_size(), (192, 28))
+            self.assertEqual(hud["combo"]["position"][1], 16)
+            self.assertEqual(hud["score"]["position"][1], 8)
+            self.assertEqual(game.art["hud_miss"].get_width(), round(640 * .30))
+
+            score_bounds = hud["score"]["value_rect"]
+            for score in (400000, 9999999):
+                rendered = game._fit_hud_text(
+                    str(score), score_bounds, 29, min_size=12, outline=2,
+                )
+                self.assertLessEqual(rendered.get_width(), score_bounds[2])
+                self.assertLessEqual(rendered.get_height(), score_bounds[3])
+
+            game.combo = 12
+            game.misses = 2
+            game.score = 400000
+            screen = pygame.Surface((640, 480), pygame.SRCALPHA)
+            game._draw_gameplay_hud(screen)
+            combo_fill = screen.get_at((50, 220))
+            miss_fill = screen.get_at((30, 468))
+            self.assertGreater(combo_fill.g, combo_fill.b)
+            self.assertGreater(miss_fill.r, miss_fill.g * 2)
+
+    def test_tenth_miss_runs_ae_pullout_before_result_overlay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
+            game = HarleycasterSoloGame(chart, difficulty=0)
+            for _ in range(MISS_LIMIT):
+                game._miss()
+
+            self.assertEqual(game.outcome, "UNPLUGGED")
+            self.assertFalse(game._pullout_complete)
+            self.assertEqual(game._pullout_frame_index, 0)
+            with patch.object(game, "_stop_music") as stop_music:
+                game._update_scene_animation(
+                    PULLOUT_MUSIC_CUT_FRAME / 30.0
+                )
+                stop_music.assert_called_once_with()
+                self.assertEqual(
+                    game._pullout_frame_index, PULLOUT_MUSIC_CUT_FRAME
+                )
+                self.assertTrue(game._pullout_effect_triggered)
+                self.assertTrue(game._pullout_particles)
+                freeze_time = game._pullout_chong_freeze_time
+                frozen_body = game._loop_frame(
+                    "chong_body",
+                    game.scene_layout["chong_comp"]["body"],
+                    game._chong_animation_time(),
+                )
+                frozen_sway = game._chong_sway_angle()
+                game._update_scene_animation(1.0)
+            self.assertTrue(game._pullout_complete)
+            self.assertEqual(game._chong_animation_time(), freeze_time)
+            self.assertIs(
+                game._loop_frame(
+                    "chong_body",
+                    game.scene_layout["chong_comp"]["body"],
+                    game._chong_animation_time(),
+                ),
+                frozen_body,
+            )
+            self.assertEqual(game._chong_sway_angle(), frozen_sway)
+
+            layers = game.scene_layout["layers"]
+            self.assertEqual(layers["Amp"]["position"], [554.5, 398.0])
+            self.assertEqual(layers["Crawl"]["start_position"], [192.0, 405.0])
+            self.assertEqual(layers["Crawl"]["end_position"], [262.0, 405.0])
+            self.assertEqual(layers["Pullout"]["position"], [320.0, 390.0])
+
+    def test_pullout_hides_separate_amp_and_noise_and_flashes_white(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
+            game = HarleycasterSoloGame(chart, difficulty=0)
+            game._finish("UNPLUGGED")
+            with patch.object(game, "_stop_music"):
+                game._update_scene_animation(
+                    PULLOUT_MUSIC_CUT_FRAME / 30.0
+                )
+
+            screen = pygame.Surface((640, 480))
+            with patch.object(game, "_draw_layer", wraps=game._draw_layer) as draw:
+                game._draw_scene(screen)
+            surfaces = [call.args[1] for call in draw.call_args_list]
+            self.assertFalse(any(item is game.art["amp"] for item in surfaces))
+            self.assertFalse(any(
+                item is noise_frame
+                for item in surfaces
+                for noise_frame in game.art["noise"]
+            ))
+            self.assertTrue(any(
+                item is game.art["pullout"][PULLOUT_MUSIC_CUT_FRAME]
+                for item in surfaces
+            ))
+            self.assertFalse(any(
+                item is sound_frame
+                for item in surfaces
+                for sound_frame in game.art["sound_wave"]
+            ))
+            self.assertEqual(
+                game.active_head,
+                game.scene_layout["chong_comp"]["unplugged_head"],
+            )
+
+            game.draw(screen)
+            self.assertEqual(screen.get_at((320, 240))[:3], (255, 255, 255))
+
+            game._pullout_frame_index += 2
+            game._draw_scene(screen)
+            silence_line = game.scene_layout["layers"]["Pullout"][
+                "silence_line"
+            ]
+            self.assertEqual(
+                screen.get_at((10, round(silence_line["y"]) + 4))[:3],
+                tuple(silence_line["color"]),
+            )
+
+    def test_pullout_sound_cue_aligns_wav_impact_with_disconnect(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
+            game = HarleycasterSoloGame(chart, difficulty=0)
+            game._finish("UNPLUGGED")
+            sound = object()
+            channel = Mock()
+            game._pullout_sound = sound
+            game._pullout_sound_channel = channel
+            game._pullout_sound_started = False
+
+            pullout_fps = game.scene_layout["layers"]["Pullout"]["fps"]
+            disconnect_time = PULLOUT_MUSIC_CUT_FRAME / pullout_fps
+            cue_time = disconnect_time - PULLOUT_PUFF_IMPACT_SECONDS
+            game._update_scene_animation(cue_time - .001)
+            channel.play.assert_not_called()
+            game._update_scene_animation(.002)
+            channel.play.assert_called_once_with(sound)
+            self.assertLess(
+                game._pullout_frame_index, PULLOUT_MUSIC_CUT_FRAME
+            )
+
+    def test_unplugged_result_waits_until_pullout_sound_finishes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
+            game = HarleycasterSoloGame(chart, difficulty=0)
+            game._finish("UNPLUGGED")
+            pullout = game.scene_layout["layers"]["Pullout"]
+            game._pullout_elapsed = len(game.art["pullout"]) / pullout["fps"]
+            game._pullout_complete = True
+            game._pullout_music_cut = True
+            game._pullout_sound_started = True
+            game.result_elapsed = RESULT_SECONDS
+            channel = Mock()
+            channel.get_busy.return_value = True
+            game._pullout_sound_channel = channel
+
+            game.update(.1)
+            self.assertFalse(game.finished)
+            channel.get_busy.return_value = False
+            game.update(.1)
+            self.assertTrue(game.finished)
 
     def test_fret_hand_lane_poses_use_purple_as_origin(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -261,8 +526,9 @@ class HarleycasterSoloTests(unittest.TestCase):
             chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
             game = HarleycasterSoloGame(chart, difficulty=0)
             screen = pygame.Surface((640, 480))
-            expected = ("head4", "head1", "head2", "head3")
-            for visual_time, head in zip((0.0, 3.0, 6.0, 9.0), expected):
+            expected = ("head5", "head6", "head10", "head7", "head8")
+            for visual_time, head in zip(
+                    (0.0, 3.0, 6.0, 9.0, 12.0), expected):
                 game.visual_time = visual_time
                 game._draw_chong(screen)
                 self.assertEqual(game.active_head, head)
@@ -326,6 +592,49 @@ class HarleycasterSoloTests(unittest.TestCase):
             self.assertEqual(second[3], 62)
             self.assertNotEqual(first[:3], second[:3])
 
+    def test_psychedelic_background_fades_in_near_thirty_and_cools_on_miss(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
+            game = HarleycasterSoloGame(chart, difficulty=0)
+            self.assertEqual(
+                game.art["psychedelic_background"].get_size(), (800, 800))
+            game.combo = int(PSYCHEDELIC_FADE_START_COMBO)
+            self.assertEqual(game._psychedelic_combo_target(), 0.0)
+            game.combo = 27
+            self.assertAlmostEqual(game._psychedelic_combo_target(), .5)
+            game.combo = int(PSYCHEDELIC_FULL_COMBO)
+            self.assertEqual(game._psychedelic_combo_target(), 1.0)
+            game._update_scene_animation(.75)
+            self.assertAlmostEqual(game._psychedelic_visual, 1.0)
+            first_angle = game._psychedelic_angle
+            game._update_scene_animation(.1)
+            self.assertGreater(game._psychedelic_angle, first_angle)
+            game._miss()
+            game._update_scene_animation(.5)
+            self.assertAlmostEqual(game._psychedelic_visual, .5)
+            game._update_scene_animation(.5)
+            self.assertAlmostEqual(game._psychedelic_visual, 0.0)
+
+    def test_overdrive_heats_notes_feedback_and_cools_in_half_a_second(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = make_song(directory, [{"time_ms": 1000, "lane": 0}])
+            game = HarleycasterSoloGame(chart, difficulty=0)
+            game.combo = 30
+            game._update_scene_animation(.18)
+            self.assertAlmostEqual(game._overdrive_visual, 1.0)
+            green = game._heated_note_palette(0)
+            purple = game._heated_note_palette(2)
+            self.assertEqual(green[0], purple[0])
+            self.assertNotEqual(green[1], purple[1])
+            heated = game._heated_hit_feedback(0, 0)
+            self.assertIsNot(heated, game.art["hit_feedback"][0][0])
+            self.assertIs(heated, game._heated_hit_feedback(0, 0))
+            game._miss()
+            game._update_scene_animation(.25)
+            self.assertAlmostEqual(game._overdrive_visual, .5)
+            game._update_scene_animation(.25)
+            self.assertAlmostEqual(game._overdrive_visual, 0.0)
+
     def test_u_key_requests_harleycaster_not_munchies(self):
         controller = MockInputController()
         event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_u, mod=0)
@@ -373,13 +682,30 @@ class HarleycasterSoloTests(unittest.TestCase):
             self.assertFalse(loader.called)
             self.assertIsNone(state._preloaded_harleycaster)
 
-            # A main.py a tortenetkep tenyleges flipje utan elesiti a lazy
-            # loadot. Ettol kezdve a fizikai kijelzon ez a kep marad kint.
+            # A focim tenyleges display-flipje utan indulhat az idozitese.
             state.mark_puff_loading_presented()
             state.tick()
             self.assertFalse(loader.called)
 
-            state._puff_loading_started_at -= state.PUFF_LOADING_ARM_SEC
+            state._puff_loading_started_at -= state.PUFF_LOADING_TITLE_SEC
+            state.tick()
+            self.assertEqual(state.state, AppState.HARLEYCASTER_LOBBY)
+            self.assertGreaterEqual(len(state.harleycaster_songs), 3)
+            self.assertFalse(loader.called)
+
+            # Az elso Start csak a kulon difficulty kepernyobe zoomol.
+            state.handle_event(GameEvent("START"))
+            self.assertEqual(state.state, AppState.HARLEYCASTER_LOBBY)
+            self.assertEqual(state.harleycaster_lobby_view, "difficulty")
+            self.assertFalse(loader.called)
+
+            # A masodik Start utan egy lobby-frame meg biztosan megjelenik,
+            # es csak annak flipje utan kezdodik a nehez assetbetoltes.
+            state.handle_event(GameEvent("START"))
+            self.assertEqual(state.state, AppState.HARLEYCASTER_GAME_LOADING)
+            state.tick()
+            self.assertFalse(loader.called)
+            state.mark_puff_loading_presented()
             state.tick()
             self.assertEqual(state.state, AppState.MINIGAME)
             self.assertIs(state.minigame, solo)

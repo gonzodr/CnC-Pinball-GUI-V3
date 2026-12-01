@@ -2,12 +2,20 @@
   "source": "gitihiri.aep / GAME_SCENE",
   "canvas": [640, 480],
   "fallback_background": "Scene/BGR_00000.png",
+  "psychedelic_background": {
+    "file": "Scene/PsychedelicBackground.png",
+    "position": [258.0, 48.0],
+    "render_size": [800, 800]
+  },
   "layer_order_bottom_to_top": [
     "BGR_Upper",
+    "PsychedelicBackground",
     "CHONGGITARREN",
     "BGR_UNTER",
     "Ricsaj",
     "Amp",
+    "Pullout",
+    "Idle",
     "Crawl",
     "Hang",
     "NoteHighway"
@@ -41,16 +49,38 @@
     "Amp": {
       "file": "Scene/Amp.png",
       "anchor": [193.5, 240.0],
-      "position": [554.5, 381.0],
+      "position": [554.5, 398.0],
       "scale": [44.2, 44.2]
+    },
+    "Pullout": {
+      "directory": "Cheech/PullOut",
+      "fps": 30.0,
+      "loop": false,
+      "anchor": [320.0, 113.5],
+      "position": [320.0, 390.0],
+      "scale": [100.0, 100.0],
+      "spark_origin": [620.0, 403.0],
+      "silence_line": {
+        "y": 219.0,
+        "width": 10,
+        "color": [246, 31, 35]
+      }
     },
     "Crawl": {
       "directory": "Cheech/Crawl",
       "fps": 24.0,
       "loop": false,
       "anchor": [320.0, 98.0],
-      "start_position": [220.0, 413.0],
-      "end_position": [260.0, 413.0],
+      "start_position": [192.0, 405.0],
+      "end_position": [262.0, 405.0],
+      "scale": [100.0, 100.0]
+    },
+    "Idle": {
+      "directory": "Cheech/Idle",
+      "blink_overlay": "Cheech/idle_blink_overlay.png",
+      "fps": 30.0,
+      "loop": true,
+      "anchor": [320.0, 98.0],
       "scale": [100.0, 100.0]
     },
     "Hang": {
@@ -83,7 +113,9 @@
       "position": [407.25, 306.5],
       "scale": [34.5745856353592, 33.4235727440147]
     },
-    "active_head": "head4",
+    "active_head": "head5",
+    "head_cycle": ["head5", "head6", "head10", "head7", "head8"],
+    "unplugged_head": "head9",
     "heads": {
       "head1": {
         "file": "Chong/head1.png",
@@ -103,8 +135,38 @@
         "position": [241.5, 119.0],
         "scale": [50.0, 50.0]
       },
-      "head4": {
-        "file": "Chong/head4.png",
+      "head5": {
+        "file": "Chong/head5.png",
+        "anchor": [240.0, 240.0],
+        "position": [261.0, 118.0],
+        "scale": [50.0, 50.0]
+      },
+      "head6": {
+        "file": "Chong/head6.png",
+        "anchor": [240.0, 240.0],
+        "position": [261.0, 118.0],
+        "scale": [50.0, 50.0]
+      },
+      "head7": {
+        "file": "Chong/head7.png",
+        "anchor": [240.0, 240.0],
+        "position": [261.0, 118.0],
+        "scale": [50.0, 50.0]
+      },
+      "head8": {
+        "file": "Chong/head8.png",
+        "anchor": [240.0, 240.0],
+        "position": [261.0, 118.0],
+        "scale": [50.0, 50.0]
+      },
+      "head9": {
+        "file": "Chong/head9.png",
+        "anchor": [240.0, 240.0],
+        "position": [261.0, 118.0],
+        "scale": [50.0, 50.0]
+      },
+      "head10": {
+        "file": "Chong/head10.png",
         "anchor": [240.0, 240.0],
         "position": [261.0, 118.0],
         "scale": [50.0, 50.0]
@@ -125,5 +187,26 @@
       "Scene/Notes/NoteHighway/RedHit_",
       "Scene/Notes/NoteHighway/PurpleHit_"
     ]
+  },
+  "hud": {
+    "combo": {
+      "file": "HUD/ComboMeter.png",
+      "position": [0, 16],
+      "tube_rect": [47, 56, 22, 198],
+      "bulb_rect": [29, 263, 58, 58],
+      "value_rect": [31, 269, 54, 46],
+      "max_value": 30
+    },
+    "score": {
+      "file": "HUD/ScorePlaque.png",
+      "position": [464, 8],
+      "value_rect": [20, 35, 136, 34]
+    },
+    "miss": {
+      "file": "HUD/MissBar.png",
+      "position": [8, 450],
+      "track_rect": [14, 14, 164, 10],
+      "value_rect": [35, 5, 122, 19]
+    }
   }
 }

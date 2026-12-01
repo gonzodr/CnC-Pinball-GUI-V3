@@ -640,6 +640,14 @@ class ScoreGUI:
         self.puff_loading_title_rect = None
         self._puff_loading_title_sound = None
         self._puff_loading_title_channel = None
+        self.harleycaster_lobby_background = None
+        self.harleycaster_lobby_background_zoom = None
+        self._harleycaster_lobby_panel = None
+        self._harleycaster_lobby_heading = None
+        self._harleycaster_cover_cache = {}
+        self._harleycaster_lobby_font_cache = {}
+        self.harleycaster_difficulty_stamps = ()
+        self._harleycaster_decor_cache = {}
         self._mode_background_current_id = GAME_STANDARD
         self._mode_background_previous_id = None
         self._mode_background_fade_start = 0.0
@@ -791,6 +799,24 @@ class ScoreGUI:
 
         # Tartalek modfelirat arra az esetre, ha egy mode-art asset hianyozna.
         self.font_mode_selected = pygame.font.Font(modak_font_path, 46)
+
+        self._harleycaster_modak_path = modak_font_path
+        self._harleycaster_bowlby_path = os.path.join(
+            ASSETS_DIR, "fonts", "BowlbyOneSC-Regular.ttf"
+        )
+        self.font_harleycaster_heading = pygame.font.Font(
+            self._harleycaster_bowlby_path, 35
+        )
+        self.font_harleycaster_song = pygame.font.Font(modak_font_path, 29)
+        self.font_harleycaster_artist = pygame.font.Font(
+            self._harleycaster_bowlby_path, 15
+        )
+        self.font_harleycaster_difficulty = pygame.font.Font(
+            self._harleycaster_bowlby_path, 18
+        )
+        self.font_harleycaster_hint = pygame.font.Font(
+            self._harleycaster_bowlby_path, 11
+        )
 
         # PRESS START (attract-mode) képernyő fontja
         self.font_press_start = pygame.font.Font(modak_font_path, 80)
@@ -1143,6 +1169,84 @@ class ScoreGUI:
                 self.SCREEN_W // 2, self.SCREEN_H // 2, 1, 1
             )
         self.puff_loading_background = puff_background
+
+        lobby_background_path = os.path.join(
+            ASSETS_DIR, "GuitarHero", "Prototype",
+            "LobbyRoomBackground-v2.png",
+        )
+        lobby_background = pygame.image.load(lobby_background_path).convert()
+        if lobby_background.get_size() != (self.SCREEN_W, self.SCREEN_H):
+            lobby_background = scale_fn(
+                lobby_background, (self.SCREEN_W, self.SCREEN_H)
+            ).convert()
+        self.harleycaster_lobby_background = lobby_background
+        self.harleycaster_results_background = lobby_background.copy()
+        self.harleycaster_results_background.fill(
+            (130, 125, 130), special_flags=pygame.BLEND_RGB_MULT
+        )
+        zoom_size = (704, 528)
+        zoomed = scale_fn(lobby_background, zoom_size).convert()
+        self.harleycaster_lobby_background_zoom = zoomed.subsurface(
+            ((zoom_size[0] - self.SCREEN_W) // 2,
+             (zoom_size[1] - self.SCREEN_H) // 2,
+             self.SCREEN_W, self.SCREEN_H)
+        ).copy().convert()
+        # A soft enlarged room keeps the name-entry letters readable. Build
+        # once at load time; the cabinet only blits this background per frame.
+        name_zoom = scale_fn(lobby_background, (832, 624)).convert()
+        name_zoom = name_zoom.subsurface((96, 72, 640, 480)).copy()
+        tiny_room = scale_fn(name_zoom, (80, 60))
+        self.harleycaster_name_entry_background = scale_fn(
+            tiny_room, (640, 480)
+        ).convert()
+        self.harleycaster_name_entry_background.fill(
+            (155, 145, 130), special_flags=pygame.BLEND_RGB_MULT
+        )
+        self._harleycaster_cover_cache.clear()
+        self._harleycaster_lobby_panel = pygame.Surface(
+            (394, 458), pygame.SRCALPHA
+        ).convert_alpha()
+        pygame.draw.rect(
+            self._harleycaster_lobby_panel, (25, 10, 7, 204),
+            self._harleycaster_lobby_panel.get_rect(), border_radius=22,
+        )
+        pygame.draw.rect(
+            self._harleycaster_lobby_panel, (255, 190, 56, 225),
+            self._harleycaster_lobby_panel.get_rect(), 3, border_radius=22,
+        )
+        self._harleycaster_lobby_heading = build_outlined_text_surface(
+            self.font_harleycaster_heading, "PUFF 'N' RIFF",
+            (255, 201, 69), (58, 12, 13), 3,
+        ).convert_alpha()
+
+        stamp_sheet = pygame.image.load(os.path.join(
+            ASSETS_DIR, "GuitarHero", "Lobby", "difficulty_stamps.png"
+        )).convert_alpha()
+        stamp_icons = []
+        # Measured transparent gutters on the original 2200x715 sheet.
+        # Its outer margins differ from the inner gaps, so width/7 cuts
+        # through the paper and carries a sliver of the adjacent stamp.
+        stamp_edges = (0, 337, 642, 947, 1252, 1557, 1862, 2200)
+        sheet_width, sheet_height = stamp_sheet.get_size()
+        for index in range(7):
+            left = round(stamp_edges[index] * sheet_width / 2200)
+            right = round(stamp_edges[index + 1] * sheet_width / 2200)
+            cell = stamp_sheet.subsurface(
+                (left, 0, right - left, sheet_height)
+            ).copy()
+            bounds = cell.get_bounding_rect(min_alpha=8)
+            if not bounds.width or not bounds.height:
+                stamp_icons.append(pygame.Surface((1, 1), pygame.SRCALPHA))
+                continue
+            icon = cell.subsurface(bounds).copy()
+            scale = min(122 / icon.get_width(), 122 / icon.get_height())
+            target_size = (
+                max(1, round(icon.get_width() * scale)),
+                max(1, round(icon.get_height() * scale)),
+            )
+            icon = scale_fn(icon, target_size).convert_alpha()
+            stamp_icons.append(icon)
+        self.harleycaster_difficulty_stamps = tuple(stamp_icons)
 
         puff_start_path = os.path.join(
             ASSETS_DIR, "GuitarHero", "FX", "START.wav"
@@ -2182,6 +2286,243 @@ class ScoreGUI:
             status_surface.get_rect(center=(self.SCREEN_W // 2, 326)),
         )
 
+    def _harleycaster_cover(self, song, size=166):
+        key = (str(getattr(song, "cover_path", "")), int(size))
+        cached = self._harleycaster_cover_cache.get(key)
+        if cached is not None:
+            return cached
+        cover_path = getattr(song, "cover_path", None)
+        try:
+            if cover_path is None:
+                raise FileNotFoundError("missing cover")
+            source = pygame.image.load(str(cover_path)).convert()
+            scale_fn = (
+                pygame.transform.smoothscale
+                if _smoothscale_supported() else pygame.transform.scale
+            )
+            cover = scale_fn(source, (size, size)).convert()
+        except (OSError, pygame.error):
+            cover = pygame.Surface((size, size)).convert()
+            cover.fill((54, 22, 42))
+            pygame.draw.circle(
+                cover, (235, 177, 49), (size // 2, size // 2), size // 3, 5
+            )
+            pygame.draw.circle(
+                cover, (25, 12, 22), (size // 2, size // 2), size // 9
+            )
+        self._harleycaster_cover_cache[key] = cover
+        return cover
+
+    def _harleycaster_fitted_text(self, text, max_width, max_size, min_size,
+                                  color, bowlby=False, outline=2):
+        text = str(text).upper()
+        key = (text, max_width, max_size, min_size, color, bowlby, outline)
+        cached = self._harleycaster_lobby_font_cache.get(key)
+        if cached is not None:
+            return cached
+        font_path = (
+            self._harleycaster_bowlby_path
+            if bowlby else self._harleycaster_modak_path
+        )
+        font = None
+        for size in range(max_size, min_size - 1, -1):
+            candidate = pygame.font.Font(font_path, size)
+            if candidate.size(text)[0] + outline * 2 <= max_width:
+                font = candidate
+                break
+        if font is None:
+            font = pygame.font.Font(font_path, min_size)
+        surface = build_outlined_text_surface(
+            font, text, color, (35, 13, 12), outline
+        )
+        self._harleycaster_lobby_font_cache[key] = surface
+        return surface
+
+    def _draw_harleycaster_cover(self, target, song, center, size, selected=True):
+        cover = self._harleycaster_cover(song, size)
+        cover_rect = cover.get_rect(center=(round(center[0]), round(center[1])))
+        pygame.draw.rect(target, (15, 5, 6), cover_rect.move(6, 7),
+                         border_radius=9)
+        target.blit(cover, cover_rect)
+        pygame.draw.rect(
+            target,
+            (255, 229, 119) if selected else (142, 91, 48),
+            cover_rect.inflate(10, 10), 5 if selected else 2,
+            border_radius=10,
+        )
+
+    def _draw_harleycaster_song_selector(self, target, state):
+        songs = tuple(state.harleycaster_songs)
+        selected_index = int(state.harleycaster_song_index) % len(songs)
+        current_song = songs[selected_index]
+
+        artist = self._harleycaster_fitted_text(
+            current_song.artist, 590, 30, 14, (255, 221, 136),
+            bowlby=True, outline=2,
+        )
+        target.blit(artist, artist.get_rect(center=(320, 36)))
+
+        slide_progress = min(1.0, max(
+            0.0,
+            (time.monotonic() - state.harleycaster_lobby_slide_started_at) / .30,
+        ))
+        eased = 1.0 - (1.0 - slide_progress) ** 3
+        direction = -1 if state.harleycaster_lobby_slide_direction < 0 else 1
+        previous_index = state.harleycaster_previous_song_index
+        if previous_index is not None and slide_progress < 1.0:
+            previous = songs[int(previous_index) % len(songs)]
+            self._draw_harleycaster_cover(
+                target, previous, (320 - direction * 470 * eased, 205), 270,
+            )
+            current_x = 320 + direction * 470 * (1.0 - eased)
+        else:
+            current_x = 320
+        self._draw_harleycaster_cover(
+            target, current_song, (current_x, 205), 270,
+        )
+
+        if len(songs) > 1 and slide_progress >= 1.0:
+            left_song = songs[(selected_index - 1) % len(songs)]
+            right_song = songs[(selected_index + 1) % len(songs)]
+            self._draw_harleycaster_cover(
+                target, left_song, (62, 205), 102, selected=False,
+            )
+            self._draw_harleycaster_cover(
+                target, right_song, (578, 205), 102, selected=False,
+            )
+
+        song_title = self._harleycaster_fitted_text(
+            current_song.title, 590, 38, 18, (255, 244, 204)
+        )
+        target.blit(song_title, song_title.get_rect(center=(320, 378)))
+
+    def _draw_harleycaster_difficulty_selector(self, target, state, loading=False):
+        song = state.harleycaster_current_song
+        heading = self._harleycaster_fitted_text(
+            "CHOOSE DIFFICULTY", 365, 31, 20, (255, 201, 69), bowlby=True,
+            outline=2,
+        )
+        target.blit(heading, heading.get_rect(center=(320, 31)))
+        self._draw_harleycaster_cover(target, song, (320, 91), 82)
+        song_title = self._harleycaster_fitted_text(
+            song.title, 500, 22, 14, (255, 240, 196)
+        )
+        target.blit(song_title, song_title.get_rect(center=(320, 146)))
+
+        difficulty_value = int(state.harleycaster_lobby_difficulty)
+        stamp_index = max(0, min(6, difficulty_value + 3))
+        stamp = self.harleycaster_difficulty_stamps[stamp_index]
+        pulse = .5 + .5 * math.sin(time.monotonic() * 4.0)
+        glow_radius = round(72 + pulse * 5)
+        glow = pygame.Surface((glow_radius * 2, glow_radius * 2), pygame.SRCALPHA)
+        pygame.draw.circle(
+            glow, (255, 191, 54, round(34 + pulse * 24)),
+            (glow_radius, glow_radius), glow_radius,
+        )
+        target.blit(glow, glow.get_rect(center=(320, 252)))
+        target.blit(stamp, stamp.get_rect(center=(320, 252)))
+
+        pygame.draw.polygon(target, (255, 226, 125),
+                            ((141, 252), (169, 232), (169, 272)))
+        pygame.draw.polygon(target, (255, 226, 125),
+                            ((499, 252), (471, 232), (471, 272)))
+        difficulty = self._harleycaster_fitted_text(
+            state.harleycaster_difficulty_label, 265, 32, 18,
+            (255, 245, 207), bowlby=True, outline=2,
+        )
+        target.blit(difficulty, difficulty.get_rect(center=(320, 337)))
+
+        current = difficulty_value
+        for index, value in enumerate(range(-3, 4)):
+            center_x = 218 + index * 34
+            selected = value == current
+            radius = 10 if selected else 6
+            pygame.draw.circle(
+                target,
+                (255, 217, 89) if selected else (111, 66, 48),
+                (center_x, 378), radius,
+            )
+            if selected:
+                pygame.draw.circle(target, (255, 248, 210),
+                                   (center_x, 378), radius, 2)
+
+        if loading:
+            loading_text = self._harleycaster_fitted_text(
+                "LOADING...", 300, 29, 20, (255, 199, 62), bowlby=True,
+                outline=2,
+            )
+            target.blit(loading_text, loading_text.get_rect(center=(320, 427)))
+        else:
+            hint = self.font_harleycaster_hint.render(
+                "LEFT / RIGHT: DIFFICULTY", True, (255, 220, 115)
+            )
+            target.blit(hint, hint.get_rect(center=(320, 414)))
+            controls = self.font_harleycaster_hint.render(
+                "SHOOT: BACK     START: PLAY", True, (255, 242, 208)
+            )
+            target.blit(controls, controls.get_rect(center=(320, 452)))
+
+    def render_harleycaster_lobby(self, state, loading=False):
+        """Separate song carousel and zoomed difficulty submenu."""
+        if not self.active or self.screen is None:
+            return
+        songs = tuple(getattr(state, "harleycaster_songs", ()))
+        if not songs:
+            self.screen.blit(self.harleycaster_lobby_background, (0, 0))
+            return
+
+        transition = getattr(state, "harleycaster_lobby_transition_kind", None)
+        elapsed = time.monotonic() - getattr(
+            state, "harleycaster_lobby_transition_started_at", 0.0
+        )
+        active_transition = transition in ("enter", "exit") and elapsed < .48
+        if active_transition:
+            progress = max(0.0, min(1.0, elapsed / .48))
+            eased = 1.0 - (1.0 - progress) ** 3
+            zoom = eased if transition == "enter" else 1.0 - eased
+            background_size = (
+                round(self.SCREEN_W * (1.0 + .10 * zoom)),
+                round(self.SCREEN_H * (1.0 + .10 * zoom)),
+            )
+            scale_fn = (
+                pygame.transform.smoothscale
+                if _smoothscale_supported() else pygame.transform.scale
+            )
+            background = scale_fn(
+                self.harleycaster_lobby_background, background_size
+            )
+            self.screen.blit(background, background.get_rect(center=(320, 240)))
+
+            song_layer = pygame.Surface((640, 480), pygame.SRCALPHA)
+            difficulty_layer = pygame.Surface((640, 480), pygame.SRCALPHA)
+            self._draw_harleycaster_song_selector(song_layer, state)
+            self._draw_harleycaster_difficulty_selector(
+                difficulty_layer, state, loading=loading
+            )
+            self._blit_transition_surface(
+                song_layer, 1.0 + .55 * zoom, 255 * (1.0 - zoom)
+            )
+            self._blit_transition_surface(
+                difficulty_layer, .72 + .28 * zoom, 255 * zoom
+            )
+            return
+
+        difficulty_view = (
+            loading or getattr(state, "harleycaster_lobby_view", "songs")
+            == "difficulty"
+        )
+        self.screen.blit(
+            self.harleycaster_lobby_background_zoom
+            if difficulty_view else self.harleycaster_lobby_background,
+            (0, 0),
+        )
+        if difficulty_view:
+            self._draw_harleycaster_difficulty_selector(
+                self.screen, state, loading=loading
+            )
+        else:
+            self._draw_harleycaster_song_selector(self.screen, state)
+
     def render_puff_loading(self, state):
         """Munchies-style title scale-in while Puff assets are prepared."""
         if not self.active or self.screen is None:
@@ -2220,6 +2561,15 @@ class ScoreGUI:
             if self._puff_loading_title_sound is not None
             else None
         )
+
+    def puff_loading_title_sound_busy(self):
+        """Gate the lobby on actual playback, including long intro sounds."""
+        if self._puff_loading_title_channel is None:
+            return False
+        try:
+            return self._puff_loading_title_channel.get_busy()
+        except pygame.error:
+            return False
 
     # SUMMARY SCREEN RENDERING
     def render_summary(self, summary_data):
@@ -2300,18 +2650,29 @@ class ScoreGUI:
             detail = str(state.mayhem_countdown) if state.mayhem_countdown else "GO!"
         elif phase == "STAGE":
             stage = max(1, min(4, state.mayhem_stage))
-            remaining = max(0, int(state.mayhem_stage_ends_at - time.monotonic()) + 1)
-            headline = f"{stage_names[stage]}  •  {remaining}s"
+            remaining = max(0, math.ceil(state.mayhem_stage_ends_at - time.monotonic()))
+            headline = f"{stage_names[stage]}  •  {remaining // 60}:{remaining % 60:02d}"
             detail = (
-                "SUPER JACKPOT LIT"
+                "MAYHEM JACKPOT LIT • 2x"
                 if state.mayhem_super_lit
                 else f"JACKPOTS {state.mayhem_jackpots}/{state.mayhem_required}"
             )
+        elif phase == "JACKPOT":
+            headline = "MAYHEM JACKPOT!"
+            detail = f"{state.mayhem_jackpot_points:,} POINTS"
+        elif phase == "INTRO":
+            stage = max(1, min(4, state.mayhem_stage))
+            headline = stage_names[stage]
+            detail = f"NEXT: {stage + 1} BALLS — KEEP PLAYING!"
+        elif phase == "VICTORY":
+            headline = "MAYHEM COMPLETE!"
+            detail = "ALL FOUR MULTIBALLS CLEARED"
         elif phase == "BALLS RETURNING":
             headline = "BALLS RETURNING"
             detail = (
-                f"NEXT STAGE +{state.mayhem_bonus_seconds}s"
-                if state.mayhem_bonus_seconds else "WAIT FOR TROUGH"
+                "CHALLENGE COMPLETE" if state.mayhem_outcome == "WIN"
+                else "TIME'S UP — ATTEMPT OVER" if state.mayhem_outcome == "TIMEOUT"
+                else "WAIT FOR TROUGH"
             )
         else:
             headline = "MULTIBALL MAYHEM"
@@ -2330,12 +2691,206 @@ class ScoreGUI:
         panel.blit(detail_surf, detail_surf.get_rect(center=(220, 50)))
         self.screen.blit(panel, panel.get_rect(center=(320, 390)))
 
-    def render_final_scores(self, final_scores: dict, player_count: int, title=None):
+    def _harleycaster_result_text(self, text, center, width, size=30,
+                                  color=(255, 240, 201), heavy=False):
+        surface = self._harleycaster_fitted_text(
+            text, width, size, 10, color, bowlby=heavy,
+            outline=1 if size < 24 else 2,
+        )
+        self.screen.blit(surface, surface.get_rect(center=center))
+
+    def _harleycaster_result_shade(self, rect, color=(24, 11, 9, 160)):
+        key = (rect[2], rect[3], color)
+        shade = self._harleycaster_decor_cache.get(key)
+        if shade is None:
+            shade = pygame.Surface((rect[2], rect[3]), pygame.SRCALPHA)
+            shade.fill(color)
+            self._harleycaster_decor_cache[key] = shade
+        self.screen.blit(shade, rect[:2])
+
+    def _harleycaster_rank_pick(self, center, rank, scale=1.0):
+        colors = ((255, 205, 91), (219, 220, 225), (211, 145, 84))
+        color = colors[min(rank - 1, 2)] if rank <= 3 else (211, 184, 145)
+        key = ("pick", rank, scale)
+        icon = self._harleycaster_decor_cache.get(key)
+        if icon is None:
+            size = max(24, round(44 * scale))
+            icon = pygame.Surface((size, size), pygame.SRCALPHA)
+            cx, cy = size / 2, size / 2 - 2 * scale
+            points = [(round(cx + dx * scale), round(cy + dy * scale))
+                      for dx, dy in ((-15, -15), (15, -15), (18, -6),
+                                     (10, 10), (0, 21), (-10, 10), (-18, -6))]
+            pygame.draw.polygon(icon, (42, 17, 13), points)
+            pygame.draw.polygon(icon, color, points, max(2, round(3 * scale)))
+            number = self._harleycaster_fitted_text(
+                str(rank), size - 6, max(11, round(17 * scale)), 10,
+                color, bowlby=True, outline=1,
+            )
+            icon.blit(number, number.get_rect(center=(round(cx), round(cy))))
+            self._harleycaster_decor_cache[key] = icon
+        self.screen.blit(icon, icon.get_rect(center=center))
+
+    @staticmethod
+    def _harleycaster_accuracy(result):
+        total = int(result.get("total_notes", 0))
+        if total <= 0:
+            return "--"
+        return f"{min(100, round(100 * result.get('hits', 0) / total))}%"
+
+    def _render_harleycaster_results(self, scores, player_count, state=None):
+        self.screen.blit(self.harleycaster_results_background, (0, 0))
+        song = getattr(state, "harleycaster_current_song", None)
+        if song is not None:
+            self.screen.blit(self._harleycaster_cover(song, 62), (24, 20))
+            self._harleycaster_result_text(
+                song.artist, (281, 34), 350, 18, (255, 205, 91), heavy=True
+            )
+            self._harleycaster_result_text(song.title, (281, 64), 350, 26)
+            difficulty = max(-3, min(3, state.harleycaster_lobby_difficulty))
+            key = ("stamp", difficulty)
+            stamp = self._harleycaster_decor_cache.get(key)
+            if stamp is None:
+                stamp = self._safe_smoothscale_stamp(difficulty)
+                self._harleycaster_decor_cache[key] = stamp
+            self.screen.blit(stamp, stamp.get_rect(center=(582, 40)))
+            self._harleycaster_result_text(
+                state.harleycaster_difficulty_label, (582, 78), 102, 11,
+                (255, 205, 91), heavy=True,
+            )
+        else:
+            self._harleycaster_result_text(
+                "PUFF 'N' RIFF", (320, 54), 550, 39, (255, 205, 91), heavy=True
+            )
+        pygame.draw.line(self.screen, (146, 100, 48), (24, 97), (616, 97))
+        self._harleycaster_result_text(
+            "BATTLE OF THE RIFFS", (320, 123), 550, 17,
+            (211, 184, 145), heavy=True,
+        )
+        players = sorted(
+            range(1, player_count + 1),
+            key=lambda player: (-scores.get(player, 0), player),
+        )
+        if not players:
+            return
+        winner = players[0]
+        winners = [p for p in players if scores.get(p, 0) == scores.get(winner, 0)]
+        self._harleycaster_rank_pick((113, 189), 1, 1.35)
+        label = " / ".join(f"PLAYER {p}" for p in winners)
+        self._harleycaster_result_text(label, (320, 163), 342, 24, heavy=True)
+        pulse = .5 + .5 * math.sin(time.monotonic() * 3.0)
+        winner_color = (255, round(200 + pulse * 23), round(85 + pulse * 30))
+        self._harleycaster_result_text(
+            "RIFF KING" if len(winners) == 1 else "SHARED VICTORY",
+            (320, 202), 400, 38, winner_color, heavy=True,
+        )
+        self._harleycaster_result_text(
+            f"{scores.get(winner, 0):,}", (320, 254), 435, 55
+        )
+        results = getattr(state, "harleycaster_player_results", {})
+        result = results.get(winner, {})
+        stats = (
+            f"MAX COMBO  {result.get('best_combo', '--')}    /    "
+            f"NOTES HIT  {self._harleycaster_accuracy(result)}"
+            if len(winners) == 1 else "EQUAL SCORE — SHARED FIRST PLACE"
+        )
+        self._harleycaster_result_text(
+            stats, (320, 299), 570, 15, (255, 205, 91), heavy=True
+        )
+        pygame.draw.line(self.screen, (146, 100, 48), (56, 324), (584, 324))
+        for label, x in (("PLAYER", 156), ("SCORE", 345), ("HIT %", 495)):
+            self._harleycaster_result_text(
+                label, (x, 341), 150, 11, (211, 184, 145), heavy=True
+            )
+        # Keep every other player visible, including ties for first place.
+        for index, player in enumerate(players[1:]):
+            y = 370 + index * 40
+            self._harleycaster_result_shade((56, y - 17, 528, 34))
+            rank = 1 + sum(scores.get(p, 0) > scores.get(player, 0) for p in players)
+            self._harleycaster_rank_pick((80, y), rank, .65)
+            self._harleycaster_result_text(
+                f"PLAYER {player}", (180, y), 180, 17, heavy=True
+            )
+            self._harleycaster_result_text(f"{scores.get(player, 0):,}", (345, y), 180, 24)
+            self._harleycaster_result_text(
+                self._harleycaster_accuracy(results.get(player, {})),
+                (495, y), 90, 17, (211, 184, 145), heavy=True,
+            )
+
+    def _safe_smoothscale_stamp(self, difficulty):
+        scale_fn = (pygame.transform.smoothscale if _smoothscale_supported()
+                    else pygame.transform.scale)
+        return scale_fn(self.harleycaster_difficulty_stamps[difficulty + 3], (46, 46))
+
+    def _render_harleycaster_highscores(self, scores, new_record_index=None):
+        self.screen.blit(self.harleycaster_results_background, (0, 0))
+        self._harleycaster_result_text(
+            "PUFF 'N' RIFF", (320, 26), 580, 16, (211, 184, 145), heavy=True
+        )
+        self._harleycaster_result_text(
+            "RIFF LEGENDS", (320, 65), 540, 37, (255, 205, 91), heavy=True
+        )
+        self._harleycaster_result_text(
+            "THE ALL-TIME RIFF CHART", (320, 103), 540, 12,
+            (211, 184, 145), heavy=True,
+        )
+        pygame.draw.line(self.screen, (146, 100, 48), (34, 120), (606, 120))
+        pulse = .5 + .5 * math.sin(time.monotonic() * 4.0)
+        for index, entry in enumerate(scores[:10]):
+            new = index == new_record_index
+            color = (255, 217, 90) if index == 0 or new else (255, 240, 201)
+            if index == 0:
+                self._harleycaster_result_shade(
+                    (34, 132, 572, 83),
+                    (91, 51, 21, 192 + round(pulse * 7) * 8)
+                    if new else (48, 25, 13, 190),
+                )
+                self._harleycaster_rank_pick((74, 168), 1, 1.15)
+                self._harleycaster_result_text(
+                    entry["name"], (187, 159), 180, 28, color, heavy=True
+                )
+                self._harleycaster_result_text(
+                    "NEW RECORD" if new else "ALL-TIME RIFF KING",
+                    (211, 194), 225, 11, (255, 205, 91) if new else (211, 184, 145),
+                    heavy=True,
+                )
+                self._harleycaster_result_text(
+                    f"{entry['score']:,}", (466, 171), 230, 38, color
+                )
+                continue
+            y = 239 + (index - 1) * 27
+            self._harleycaster_result_shade(
+                (34, y - 12, 572, 25),
+                (91, 51, 21, 192 + round(pulse * 7) * 8)
+                if new else (24, 11, 9, 165),
+            )
+            if index < 3:
+                self._harleycaster_rank_pick((74, y), index + 1, .55)
+            else:
+                self._harleycaster_result_text(
+                    f"{index + 1:02d}", (74, y), 65, 13,
+                    (255, 205, 91) if new else (211, 184, 145), heavy=True,
+                )
+            self._harleycaster_result_text(
+                entry["name"], (183, y), 175, 17, color, heavy=True
+            )
+            if new:
+                self._harleycaster_result_text(
+                    "NEW RECORD", (317, y), 110, 10, (255, 205, 91), heavy=True
+                )
+            self._harleycaster_result_text(
+                f"{entry['score']:,}", (471, y), 220, 22, color
+            )
+
+    def render_final_scores(self, final_scores: dict, player_count: int, title=None,
+                            harleycaster=False, harleycaster_state=None):
         """Tobb-jatekos vegeredmeny kepernyo: csak akkor jon elo, ha 2+
         jatekos jatszott es a jatek valodi GAMEOVER-rel ert veget. Minden
         jatekos vegso pontszamat mutatja 2x2 racsban, a gyoztest (legmagasabb
         pontszam) arany szinnel es level-ikonnal kiemelve."""
         if not self.active:
+            return
+        if harleycaster:
+            self._render_harleycaster_results(final_scores, player_count, harleycaster_state)
             return
 
         now = time.time()
@@ -2451,7 +3006,11 @@ class ScoreGUI:
             return self.leaf_bronze
         return None
 
-    def render_highscore(self, scores, title_text="HIGHSCORES"):
+    def render_highscore(self, scores, title_text="HIGHSCORES", harleycaster=False,
+                         new_record_index=None):
+        if harleycaster:
+            self._render_harleycaster_highscores(scores, new_record_index)
+            return
         self.screen.blit(self.background3, (0, 0))  # HiScoreBg.png - nyers autós/dzsungel háttér
 
         # A nagy panel, ami elválasztja a táblázatot a háttértől
@@ -2527,10 +3086,24 @@ class ScoreGUI:
             self.screen.blit(s, (x, y - s.get_height() // 2))
             x += s.get_width()
 
-    def render_name_entry(self, name_entry, player_num=1, title_text=None):
+    def render_name_entry(self, name_entry, player_num=1, title_text=None,
+                          harleycaster=False):
         """A hiscore név-beíró képernyő: karakterek bal/jobb nyilakkal
         váltva, zöld kurzorral az aktuális pozíció alatt."""
-        self.screen.blit(self.name_entry_bg, (0, 0))
+        self.screen.blit(
+            self.harleycaster_name_entry_background
+            if harleycaster else self.name_entry_bg,
+            (0, 0),
+        )
+        if harleycaster:
+            heading = self._harleycaster_fitted_text(
+                "PUFF 'N' RIFF", 540, 39, 24, (255, 210, 93), bowlby=True
+            )
+            self.screen.blit(heading, heading.get_rect(center=(320, 54)))
+            caption = self._harleycaster_fitted_text(
+                "SIGN YOUR RECORD", 480, 26, 18, (255, 242, 204)
+            )
+            self.screen.blit(caption, caption.get_rect(center=(320, 102)))
 
         # Standardban "Player X", CO-OP rekordnal "TEAM NAME".
         if title_text is None:
@@ -2539,7 +3112,9 @@ class ScoreGUI:
             self.font_name_title, title_text,
             (255, 255, 255), self.COLOR_TEXT_OUTLINE, 2
         )
-        self.screen.blit(title, title.get_rect(center=(self.SCREEN_W // 2, self.NAME_TITLE_Y)))
+        self.screen.blit(title, title.get_rect(center=(
+            self.SCREEN_W // 2, 153 if harleycaster else self.NAME_TITLE_Y
+        )))
 
         # Bal/jobb nyilak
         left_rect = self.name_arrow_left.get_rect(center=(self.NAME_ARROW_LEFT_X, self.NAME_LETTERS_Y))

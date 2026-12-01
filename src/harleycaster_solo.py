@@ -25,6 +25,7 @@ SONGS_DIR = ROOT / "assets" / "GuitarHero" / "Songs"
 ART_DIR = ROOT / "assets" / "GuitarHero" / "GameScene"
 LAYOUT_PATH = ART_DIR / "scene_layout.json"
 FONT_PATH = ROOT / "assets" / "Modak.ttf"
+HUD_FONT_PATH = ROOT / "assets" / "fonts" / "BowlbyOneSC-Regular.ttf"
 WIDTH, HEIGHT = 640, 480
 SPAWN_Y, HIT_Y = 161, 339
 TRAVEL_TIME = 1.8
@@ -35,6 +36,10 @@ COUNTDOWN_PLAYER_Y = 117
 COUNTDOWN_PLAYER_Y_OFFSET = -15
 MISS_NOTE_FADE_SECONDS = .35
 MISS_NOTE_FALL_PROGRESS_PER_SEC = .55
+MISS_LIMIT = 10
+PERFECT_RUN_SCORE = 100000
+DIFFICULTY_SCORE_PERCENT = {-3: 50, -2: 65, -1: 80, 0: 100,
+                            1: 125, 2: 150, 3: 180}
 MUSIC_VOLUME = .90
 GUITAR_STEM_VOLUME = .90
 GUITAR_MISS_VOLUME = .14
@@ -42,27 +47,44 @@ GUITAR_MISS_HOLD_SECONDS = 2.0
 GUITAR_DUCK_ATTACK_SECONDS = .06
 GUITAR_RECOVER_SECONDS = .12
 UPPER_CAMERA_COMBO_CAP = 32.0
+PSYCHEDELIC_FADE_START_COMBO = 24.0
+PSYCHEDELIC_FULL_COMBO = 30.0
+PSYCHEDELIC_FADE_IN_SECONDS = .75
+PSYCHEDELIC_FADE_OUT_SECONDS = 1.0
+PSYCHEDELIC_MIN_ROTATION_DPS = 6.0
+PSYCHEDELIC_MAX_ROTATION_DPS = 18.0
+PSYCHEDELIC_ROTATION_STEP = 1.5
+OVERDRIVE_FADE_IN_SECONDS = .18
+OVERDRIVE_FADE_OUT_SECONDS = .50
+PULLOUT_MUSIC_CUT_FRAME = 30
+PULLOUT_FLASH_FRAMES = 2
+PULLOUT_SPARK_COUNT = 36
+PULLOUT_PUFF_IMPACT_SECONDS = .16777
+CHEECH_BLINK_MIN_INTERVAL = 2.2
+CHEECH_BLINK_MAX_INTERVAL = 5.8
+CHEECH_BLINK_DURATION = .18
+CHEECH_BLINK_CLOSED_FROM = .035
+CHEECH_BLINK_CLOSED_TO = .145
 LANE_COLORS = ((82, 224, 76), (255, 86, 69), (189, 86, 250))
 
-# The chart stays identical across difficulty levels.  Timing tolerance and
-# Cheech's travel budget change, so even the current single auto-chart is
-# playable at several cabinet service-menu settings.
+# The chart stays identical across difficulty levels. Timing tolerance and
+# density and Cheech's miss budget change with the selected level.
 DIFFICULTY = {
     # early/late are intentionally asymmetric. Human reaction anticipates a
     # falling target, and the cabinet/audio path can add tens of ms latency.
-    -3: {"perfect": .150, "early": .480, "late": .380, "misses": 180,
+    -3: {"perfect": .150, "early": .480, "late": .380, "misses": 25,
          "gap": 1.00, "chord": 1, "repeat": 1, "ghost": True},
-    -2: {"perfect": .140, "early": .430, "late": .350, "misses": 120,
+    -2: {"perfect": .140, "early": .430, "late": .350, "misses": 20,
          "gap": .90, "chord": 1, "repeat": 1, "ghost": True},
-    -1: {"perfect": .125, "early": .380, "late": .310, "misses": 80,
+    -1: {"perfect": .125, "early": .380, "late": .310, "misses": 15,
          "gap": .80, "chord": 1, "repeat": 2, "ghost": True},
-     0: {"perfect": .110, "early": .330, "late": .270, "misses": 50,
+     0: {"perfect": .110, "early": .330, "late": .270, "misses": MISS_LIMIT,
          "gap": .70, "chord": 1, "repeat": 2, "ghost": True},
-     1: {"perfect": .090, "early": .260, "late": .210, "misses": 32,
+     1: {"perfect": .090, "early": .260, "late": .210, "misses": 8,
          "gap": .50, "chord": 1, "repeat": 3, "ghost": False},
-     2: {"perfect": .070, "early": .190, "late": .160, "misses": 20,
+     2: {"perfect": .070, "early": .190, "late": .160, "misses": 6,
          "gap": .34, "chord": 2, "repeat": 4, "ghost": False},
-     3: {"perfect": .050, "early": .125, "late": .105, "misses": 12,
+     3: {"perfect": .050, "early": .125, "late": .105, "misses": 4,
          "gap": .09, "chord": 3, "repeat": 99, "ghost": False},
 }
 
@@ -189,9 +211,11 @@ class HarleycasterSoloGame:
         self._load_art()
         self._load_countdown_assets()
         self._load_miss_sounds()
+        self._load_pullout_sound()
         self._load_guitar_stem()
         self._hardware_mask = 0
         self._held_lanes = [False, False, False]
+        self._blink_rng = random.Random()
         self._audio_started = False
         self._audio_clock_start = None
         self._music_active = False
@@ -206,6 +230,12 @@ class HarleycasterSoloGame:
         self.rules = DIFFICULTY[self.difficulty_level]
         if hasattr(self, "_source_notes"):
             self.notes = self._thin_notes(self._source_notes)
+            # Normalize against a flawless run of this exact playable chart,
+            # including its combo bonuses. Compute once, before play begins.
+            self._maximum_raw_score = max(1, sum(
+                1000 * self._multiplier_for_combo(index)
+                for index in range(1, len(self.notes) + 1)
+            ))
 
     def _thin_notes(self, source_notes):
         """Keep musical time groups while removing unplayably close attacks."""
@@ -289,6 +319,8 @@ class HarleycasterSoloGame:
         if HarleycasterSoloGame._ART_CACHE is None:
             layers = self.scene_layout["layers"]
             chong = self.scene_layout["chong_comp"]
+            hud = self.scene_layout["hud"]
+            psychedelic = self.scene_layout["psychedelic_background"]
             heads = {
                 name: self._load_image(ART_DIR / spec["file"])
                 for name, spec in chong["heads"].items()
@@ -298,6 +330,10 @@ class HarleycasterSoloGame:
                     ART_DIR / self.scene_layout["fallback_background"]),
                 "bgr_upper": self._load_image(
                     ART_DIR / layers["BGR_Upper"]["file"]),
+                "psychedelic_background": self._scale(
+                    self._load_image(ART_DIR / psychedelic["file"]),
+                    tuple(psychedelic["render_size"]),
+                ),
                 "bgr_lower": self._load_image(
                     ART_DIR / layers["BGR_UNTER"]["file"]),
                 "amp": self._load_image(ART_DIR / layers["Amp"]["file"]),
@@ -307,8 +343,14 @@ class HarleycasterSoloGame:
                     ART_DIR / layers["Ricsaj"]["directory"]),
                 "sound_wave": self._load_sequence(
                     ART_DIR / layers["Hang"]["directory"]),
+                "idle": self._load_sequence(
+                    ART_DIR / layers["Idle"]["directory"]),
+                "idle_blink": self._load_image(
+                    ART_DIR / layers["Idle"]["blink_overlay"]),
                 "crawl": self._load_sequence(
                     ART_DIR / layers["Crawl"]["directory"]),
+                "pullout": self._load_sequence(
+                    ART_DIR / layers["Pullout"]["directory"]),
                 "chong_body": self._load_sequence(
                     ART_DIR / chong["body"]["directory"]),
                 "chong_hand": self._load_image(
@@ -318,6 +360,12 @@ class HarleycasterSoloGame:
                     self._load_prefixed_sequence(ART_DIR / prefix)
                     for prefix in self.scene_layout["hit_feedback"]["directories"]
                 ),
+                "hud_combo": self._load_image(
+                    ART_DIR / hud["combo"]["file"]),
+                "hud_score": self._load_image(
+                    ART_DIR / hud["score"]["file"]),
+                "hud_miss": self._load_image(
+                    ART_DIR / hud["miss"]["file"]),
             }
         self.art = HarleycasterSoloGame._ART_CACHE
         self._chong_comp_surface = pygame.Surface(
@@ -327,6 +375,7 @@ class HarleycasterSoloGame:
         self.font_hud = self._font(21)
         self.font_judgement = self._font(31)
         self.font_result = self._font(40)
+        self._hud_font_cache = {}
         self.result_overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         self.result_overlay.fill((8, 6, 15, 177))
 
@@ -339,6 +388,9 @@ class HarleycasterSoloGame:
             channel.stop()
         self._miss_sound_channels = []
         self._last_miss_sound = None
+        if getattr(self, "_pullout_sound_channel", None) is not None:
+            self._pullout_sound_channel.stop()
+        self._pullout_sound_started = False
         self._guitar_gain = GUITAR_STEM_VOLUME
         self._guitar_duck_hold_remaining = 0.0
         for note in self.notes:
@@ -348,8 +400,15 @@ class HarleycasterSoloGame:
             note.missed_visual_at = None
             note.missed_progress = 0.0
         self.score = 0
+        self._raw_score = 0
         self.combo = 0
         self._camera_combo_visual = 0.0
+        self._overdrive_visual = 0.0
+        self._heated_feedback_cache = [None, None, None]
+        self._psychedelic_visual = 0.0
+        self._psychedelic_angle = 0.0
+        self._psychedelic_rotated_key = None
+        self._psychedelic_rotated_surface = None
         self.best_combo = 0
         self.hits = 0
         self.misses = 0
@@ -373,6 +432,17 @@ class HarleycasterSoloGame:
         self._crawl_display_progress = 0.0
         self._crawl_step_from = 0.0
         self._crawl_step_to = 0.0
+        self._cheech_blink_elapsed = -1.0
+        self._cheech_blink_wait = self._next_cheech_blink_wait()
+        self._pullout_elapsed = 0.0
+        self._pullout_frame_index = 0
+        self._pullout_complete = False
+        self._pullout_music_cut = False
+        self._pullout_effect_triggered = False
+        self._pullout_particles = []
+        self._pullout_chong_freeze_time = None
+        self._pullout_frozen_fret_hand_angle = 0.0
+        self._pullout_frozen_fret_hand_y_offset = 0.0
         self._fret_hand_angle = 0.0
         self._fret_hand_y_offset = 0.0
         self._fret_hand_lane = 2
@@ -483,6 +553,53 @@ class HarleycasterSoloGame:
         except (pygame.error, OSError) as exc:
             self._miss_sounds.clear()
             print(f"[harleycaster] miss sounds unavailable: {exc}")
+
+    def _load_pullout_sound(self):
+        self._pullout_sound = None
+        self._pullout_sound_channel = None
+        self._pullout_sound_started = False
+        fx_dir = ROOT / "assets" / "GuitarHero" / "FX"
+        candidates = (fx_dir / "puff.wav", fx_dir / "pufffff.wav")
+        path = next((candidate for candidate in candidates
+                     if candidate.is_file()), None)
+        if path is None:
+            print("[harleycaster] pullout sound missing: puff.wav")
+            return
+        try:
+            if pygame.mixer.get_init() is None:
+                pygame.mixer.init(
+                    frequency=48000, size=-16, channels=2, buffer=1024
+                )
+            if pygame.mixer.get_num_channels() < 16:
+                pygame.mixer.set_num_channels(16)
+            self._pullout_sound = pygame.mixer.Sound(str(path))
+            self._pullout_sound.set_volume(1.0)
+            self._pullout_sound_channel = pygame.mixer.Channel(14)
+        except (pygame.error, OSError) as exc:
+            self._pullout_sound = None
+            self._pullout_sound_channel = None
+            print(f"[harleycaster] pullout sound unavailable: {exc}")
+
+    def _play_pullout_sound(self):
+        if self._pullout_sound_started:
+            return
+        self._pullout_sound_started = True
+        if (self._pullout_sound is None
+                or self._pullout_sound_channel is None):
+            return
+        try:
+            self._pullout_sound_channel.play(self._pullout_sound)
+        except pygame.error:
+            pass
+
+    def _pullout_sound_busy(self):
+        if (not self._pullout_sound_started
+                or self._pullout_sound_channel is None):
+            return False
+        try:
+            return bool(self._pullout_sound_channel.get_busy())
+        except pygame.error:
+            return False
 
     def _load_guitar_stem(self):
         self._guitar_stem_sound = None
@@ -680,7 +797,52 @@ class HarleycasterSoloGame:
             self._crawl_active = False
             self._crawl_queue = 0
             self._crawl_frame_index = len(self.art["crawl"]) - 1
-            self._stop_music()
+            self._pullout_elapsed = 0.0
+            self._pullout_frame_index = 0
+            self._pullout_complete = False
+            self._pullout_music_cut = False
+            self._pullout_effect_triggered = False
+            self._pullout_particles = []
+            self._pullout_sound_started = False
+            self._pullout_chong_freeze_time = None
+            self._pullout_frozen_fret_hand_angle = self._fret_hand_angle
+            self._pullout_frozen_fret_hand_y_offset = (
+                self._fret_hand_y_offset
+            )
+
+    def _trigger_pullout_effect(self):
+        if self._pullout_effect_triggered:
+            return
+        self._pullout_effect_triggered = True
+        origin = self.scene_layout["layers"]["Pullout"]["spark_origin"]
+        rng = random.Random(0xCA61E)
+        particles = []
+        for _index in range(PULLOUT_SPARK_COUNT):
+            angle = rng.uniform(math.pi * .72, math.pi * 1.28)
+            speed = rng.uniform(170.0, 430.0)
+            particles.append({
+                "x": float(origin[0]) + rng.uniform(-3.0, 3.0),
+                "y": float(origin[1]) + rng.uniform(-4.0, 4.0),
+                "vx": math.cos(angle) * speed,
+                "vy": math.sin(angle) * speed - rng.uniform(30.0, 135.0),
+                "age": 0.0,
+                "life": rng.uniform(.30, .72),
+                "size": rng.choice((1, 1, 2, 2, 3)),
+            })
+        self._pullout_particles = particles
+
+    def _update_pullout_particles(self, dt):
+        alive = []
+        for particle in self._pullout_particles:
+            particle["age"] += dt
+            if particle["age"] >= particle["life"]:
+                continue
+            particle["x"] += particle["vx"] * dt
+            particle["y"] += particle["vy"] * dt
+            particle["vy"] += 520.0 * dt
+            particle["vx"] *= max(0.0, 1.0 - 1.2 * dt)
+            alive.append(particle)
+        self._pullout_particles = alive
 
     def _start_crawl_step(self):
         if self._crawl_active or self._crawl_queue <= 0:
@@ -689,6 +851,10 @@ class HarleycasterSoloGame:
         self._crawl_active = True
         self._crawl_elapsed = 0.0
         self._crawl_frame_index = 0
+        # A crawl always begins with open eyes. Starting a fresh random wait
+        # prevents a queued blink on the first idle frame after the movement.
+        self._cheech_blink_elapsed = -1.0
+        self._cheech_blink_wait = self._next_cheech_blink_wait()
         self._crawl_step_from = self._crawl_display_progress
         step = 1.0 / float(self.rules["misses"])
         self._crawl_step_to = min(1.0, self._crawl_step_from + step)
@@ -696,6 +862,36 @@ class HarleycasterSoloGame:
     def _queue_crawl_step(self):
         self._crawl_queue += 1
         self._start_crawl_step()
+
+    def _next_cheech_blink_wait(self):
+        return self._blink_rng.uniform(
+            CHEECH_BLINK_MIN_INTERVAL,
+            CHEECH_BLINK_MAX_INTERVAL,
+        )
+
+    def _update_cheech_blink(self, dt):
+        """Advance a non-periodic blink only while Cheech is idling."""
+        if self.outcome == "UNPLUGGED" or self._crawl_active:
+            return
+        remaining = max(0.0, float(dt))
+        if self._cheech_blink_elapsed >= 0.0:
+            self._cheech_blink_elapsed += remaining
+        else:
+            self._cheech_blink_wait -= remaining
+            if self._cheech_blink_wait <= 0.0:
+                self._cheech_blink_elapsed = -self._cheech_blink_wait
+        if self._cheech_blink_elapsed >= CHEECH_BLINK_DURATION:
+            self._cheech_blink_elapsed = -1.0
+            self._cheech_blink_wait = self._next_cheech_blink_wait()
+
+    def _cheech_blink_closed(self):
+        return (
+            not self._crawl_active
+            and self.outcome != "UNPLUGGED"
+            and CHEECH_BLINK_CLOSED_FROM
+            <= self._cheech_blink_elapsed
+            <= CHEECH_BLINK_CLOSED_TO
+        )
 
     def _update_scene_animation(self, dt):
         self.visual_time += dt
@@ -710,11 +906,83 @@ class HarleycasterSoloGame:
                 camera_target,
                 self._camera_combo_visual - UPPER_CAMERA_COMBO_CAP * dt,
             )
+        overdrive_target = 1.0 if self._combo_multiplier() > 1 else 0.0
+        if overdrive_target >= self._overdrive_visual:
+            self._overdrive_visual = min(
+                overdrive_target,
+                self._overdrive_visual + dt / OVERDRIVE_FADE_IN_SECONDS,
+            )
+        else:
+            self._overdrive_visual = max(
+                overdrive_target,
+                self._overdrive_visual - dt / OVERDRIVE_FADE_OUT_SECONDS,
+            )
+        psychedelic_target = self._psychedelic_combo_target()
+        if psychedelic_target >= self._psychedelic_visual:
+            fade_step = dt / PSYCHEDELIC_FADE_IN_SECONDS
+            self._psychedelic_visual = min(
+                psychedelic_target, self._psychedelic_visual + fade_step)
+        else:
+            fade_step = dt / PSYCHEDELIC_FADE_OUT_SECONDS
+            self._psychedelic_visual = max(
+                psychedelic_target, self._psychedelic_visual - fade_step)
+        if self._psychedelic_visual > 0.0:
+            degrees_per_second = (
+                PSYCHEDELIC_MIN_ROTATION_DPS
+                + (PSYCHEDELIC_MAX_ROTATION_DPS
+                   - PSYCHEDELIC_MIN_ROTATION_DPS)
+                * self._psychedelic_visual
+            )
+            self._psychedelic_angle = (
+                self._psychedelic_angle + degrees_per_second * dt
+            ) % 360.0
         hit_fps = float(self.scene_layout["hit_feedback"]["fps"])
         for lane, elapsed in enumerate(self._hit_animation_elapsed):
             if elapsed >= 0.0:
                 duration = len(self.art["hit_feedback"][lane]) / hit_fps
                 self._hit_animation_elapsed[lane] = min(duration, elapsed + dt)
+        self._update_cheech_blink(dt)
+        if self.outcome == "UNPLUGGED":
+            pullout = self.scene_layout["layers"]["Pullout"]
+            frame_count = len(self.art["pullout"])
+            duration = frame_count / float(pullout["fps"])
+            self._pullout_elapsed = min(
+                duration, self._pullout_elapsed + dt
+            )
+            self._pullout_frame_index = min(
+                frame_count - 1,
+                int(self._pullout_elapsed * pullout["fps"]),
+            )
+            cut_time = PULLOUT_MUSIC_CUT_FRAME / float(pullout["fps"])
+            puff_start_time = max(
+                0.0, cut_time - PULLOUT_PUFF_IMPACT_SECONDS
+            )
+            if (not self._pullout_sound_started
+                    and self._pullout_elapsed >= puff_start_time):
+                self._play_pullout_sound()
+            # Age particles from earlier frames before spawning the burst.
+            # This keeps a large update step from immediately consuming the
+            # sparks created on the cable-disconnect frame.
+            self._update_pullout_particles(dt)
+            if (not self._pullout_music_cut
+                    and self._pullout_frame_index >= PULLOUT_MUSIC_CUT_FRAME):
+                overshoot = max(0.0, self._pullout_elapsed - cut_time)
+                self._pullout_chong_freeze_time = max(
+                    0.0, self.visual_time - overshoot
+                )
+                self._pullout_frozen_fret_hand_angle = self._fret_hand_angle
+                self._pullout_frozen_fret_hand_y_offset = (
+                    self._fret_hand_y_offset
+                )
+                self._trigger_pullout_effect()
+                self._pullout_music_cut = True
+                self._stop_music()
+            if self._pullout_elapsed >= duration:
+                self._pullout_complete = True
+                if not self._pullout_music_cut:
+                    self._pullout_music_cut = True
+                    self._stop_music()
+            return
         if not self._crawl_active:
             self._start_crawl_step()
             return
@@ -780,8 +1048,15 @@ class HarleycasterSoloGame:
         self.hits += 1
         self._restore_guitar_after_hit()
         self._set_fret_hand_lane(note.lane)
-        multiplier = min(5, 1 + self.combo // 10)
-        self.score += (1000 if perfect else 500) * multiplier
+        multiplier = self._combo_multiplier()
+        self._raw_score += (1000 if perfect else 500) * multiplier
+        # Integer arithmetic keeps live HUD, results and persisted records
+        # identical, without per-note rounding drift or end-of-song bonuses.
+        self.score = (
+            self._raw_score * PERFECT_RUN_SCORE
+            * DIFFICULTY_SCORE_PERCENT[self.difficulty_level]
+            // (self._maximum_raw_score * 100)
+        )
         if self.combo % 8 == 0 and self.misses > 0:
             # A visual retreat never erases recorded misses; it only gives the
             # player a small comeback on Cheech's position.
@@ -791,6 +1066,20 @@ class HarleycasterSoloGame:
             lane=note.lane,
             color=(255, 245, 110) if perfect else (126, 255, 150),
         )
+
+    def _combo_multiplier(self):
+        """Return the deliberately sparse party-friendly score multiplier."""
+        return self._multiplier_for_combo(self.combo)
+
+    @staticmethod
+    def _multiplier_for_combo(combo):
+        if combo >= 50:
+            return 4
+        if combo >= 40:
+            return 3
+        if combo >= 30:
+            return 2
+        return 1
 
     def press(self, lane, song_time=None):
         if self.outcome is not None or lane not in (0, 1, 2):
@@ -837,8 +1126,15 @@ class HarleycasterSoloGame:
         self._update_guitar_duck(dt)
         self._update_scene_animation(dt)
         if self.outcome is not None:
+            if (self.outcome == "UNPLUGGED"
+                    and not self._pullout_complete):
+                return
             self.result_elapsed += dt
-            self.finished = self.result_elapsed >= RESULT_SECONDS
+            result_time_complete = self.result_elapsed >= RESULT_SECONDS
+            if self.outcome == "UNPLUGGED" and result_time_complete:
+                self.finished = not self._pullout_sound_busy()
+            else:
+                self.finished = result_time_complete
             return
         if not self._audio_started:
             self.song_time += dt
@@ -942,6 +1238,7 @@ class HarleycasterSoloGame:
             "hits": self.hits,
             "misses": self.misses,
             "best_combo": self.best_combo,
+            "total_notes": len(self.notes),
             "outcome": self.outcome,
             "chart": self.chart_path.name,
             "audio": self.audio_path.name,
@@ -1073,14 +1370,24 @@ class HarleycasterSoloGame:
             angle,
         )
 
-    def _loop_frame(self, art_key, layer_spec):
+    def _loop_frame(self, art_key, layer_spec, time_value=None):
         sequence = self.art[art_key]
-        index = int(self.visual_time * float(layer_spec["fps"])) % len(sequence)
+        if time_value is None:
+            time_value = self.visual_time
+        index = int(time_value * float(layer_spec["fps"])) % len(sequence)
         return sequence[index]
 
-    def _chong_sway_angle(self):
+    def _chong_animation_time(self):
+        if (self._pullout_music_cut
+                and self._pullout_chong_freeze_time is not None):
+            return self._pullout_chong_freeze_time
+        return self.visual_time
+
+    def _chong_sway_angle(self, time_value=None):
         """Rock the complete Chong precomp between -5 and +5 degrees."""
-        phase = self.visual_time % 2.0
+        if time_value is None:
+            time_value = self._chong_animation_time()
+        phase = time_value % 2.0
         progress = phase if phase <= 1.0 else 2.0 - phase
         eased = progress * progress * (3.0 - 2.0 * progress)
         return -5.0 + 10.0 * eased
@@ -1121,6 +1428,32 @@ class HarleycasterSoloGame:
         _, _, _, alpha = self._upper_camera_effect()
         return (round(red * 255), round(green * 255), round(blue * 255), alpha)
 
+    def _psychedelic_combo_target(self):
+        """Smoothly introduce the rotating backdrop as combo approaches 30."""
+        span = PSYCHEDELIC_FULL_COMBO - PSYCHEDELIC_FADE_START_COMBO
+        progress = max(
+            0.0,
+            min(1.0, (float(self.combo) - PSYCHEDELIC_FADE_START_COMBO) / span),
+        )
+        return progress * progress * (3.0 - 2.0 * progress)
+
+    def _draw_psychedelic_background(self, screen):
+        if self._psychedelic_visual <= .001:
+            return
+        spec = self.scene_layout["psychedelic_background"]
+        quantized_angle = (
+            round(self._psychedelic_angle / PSYCHEDELIC_ROTATION_STEP)
+            * PSYCHEDELIC_ROTATION_STEP
+        ) % 360.0
+        if quantized_angle != self._psychedelic_rotated_key:
+            self._psychedelic_rotated_key = quantized_angle
+            self._psychedelic_rotated_surface = pygame.transform.rotate(
+                self.art["psychedelic_background"], -quantized_angle)
+        rotated = self._psychedelic_rotated_surface
+        rotated.set_alpha(round(255.0 * self._psychedelic_visual))
+        center = tuple(spec["position"])
+        screen.blit(rotated, rotated.get_rect(center=center))
+
     def _upper_camera_pivot(self):
         """Find Chong's current head center in GAME_SCENE coordinates."""
         parent = self.scene_layout["layers"]["CHONGGITARREN"]
@@ -1140,9 +1473,10 @@ class HarleycasterSoloGame:
         comp = self.scene_layout["chong_comp"]
         target = self._chong_comp_surface
         target.fill((0, 0, 0, 0))
+        animation_time = self._chong_animation_time()
 
         body_spec = comp["body"]
-        body = self._loop_frame("chong_body", body_spec)
+        body = self._loop_frame("chong_body", body_spec, animation_time)
         self._blit_anchored(
             target,
             body,
@@ -1152,9 +1486,21 @@ class HarleycasterSoloGame:
         )
 
         hand_spec = comp["left_hand"]
+        guitar_stopped = (
+            self._pullout_music_cut
+            and self._pullout_chong_freeze_time is not None
+        )
+        hand_angle = (
+            self._pullout_frozen_fret_hand_angle
+            if guitar_stopped else self._fret_hand_angle
+        )
+        hand_y_offset = (
+            self._pullout_frozen_fret_hand_y_offset
+            if guitar_stopped else self._fret_hand_y_offset
+        )
         hand_position = (
             hand_spec["position"][0],
-            hand_spec["position"][1] + self._fret_hand_y_offset,
+            hand_spec["position"][1] + hand_y_offset,
         )
         self._blit_anchored(
             target,
@@ -1162,12 +1508,15 @@ class HarleycasterSoloGame:
             hand_position,
             hand_spec["anchor"],
             hand_spec["scale"],
-            self._fret_hand_angle,
+            hand_angle,
         )
 
-        head_cycle = ("head4", "head1", "head2", "head3")
-        self.active_head = head_cycle[
-            int(self.visual_time // 3.0) % len(head_cycle)]
+        if guitar_stopped:
+            self.active_head = comp["unplugged_head"]
+        else:
+            head_cycle = tuple(comp.get("head_cycle", comp["heads"]))
+            self.active_head = head_cycle[
+                int(animation_time // 3.0) % len(head_cycle)]
         head_spec = comp["heads"].get(
             self.active_head, comp["heads"][comp["active_head"]])
         self._blit_anchored(
@@ -1184,8 +1533,27 @@ class HarleycasterSoloGame:
             screen,
             target,
             parent,
-            angle=self._chong_sway_angle(),
+            angle=self._chong_sway_angle(animation_time),
         )
+
+    def _draw_silence_line(self, screen):
+        spec = self.scene_layout["layers"]["Pullout"]["silence_line"]
+        y = round(spec["y"])
+        width = int(spec["width"])
+        color = tuple(spec["color"])
+        start, end = (0, y), (WIDTH, y)
+        pygame.draw.line(screen, (69, 5, 12), start, end, width + 6)
+        pygame.draw.line(screen, color, start, end, width)
+        pygame.draw.line(screen, (255, 156, 132), start, end, 2)
+
+    def _cheech_frame_and_spec(self):
+        layers = self.scene_layout["layers"]
+        if self._crawl_active:
+            return (
+                self.art["crawl"][self._crawl_frame_index],
+                layers["Crawl"],
+            )
+        return self._loop_frame("idle", layers["Idle"]), layers["Idle"]
 
     def _draw_scene(self, screen):
         layers = self.scene_layout["layers"]
@@ -1193,6 +1561,7 @@ class HarleycasterSoloGame:
         upper = self._upper_camera_surface
         upper.fill((0, 0, 0, 0))
         self._draw_layer(upper, self.art["bgr_upper"], layers["BGR_Upper"])
+        self._draw_psychedelic_background(upper)
         self._draw_chong(upper)
         zoom, wiggle, camera_angle, _ = self._upper_camera_effect()
         pivot = self._upper_camera_pivot()
@@ -1209,32 +1578,53 @@ class HarleycasterSoloGame:
             red_overlay.fill((red, green, blue, alpha))
             screen.blit(red_overlay, (0, 0))
         self._draw_layer(screen, self.art["bgr_lower"], layers["BGR_UNTER"])
-        self._draw_layer(
-            screen,
-            self._loop_frame("noise", layers["Ricsaj"]),
-            layers["Ricsaj"],
-        )
-        self._draw_layer(screen, self.art["amp"], layers["Amp"])
+        if self.outcome != "UNPLUGGED":
+            self._draw_layer(
+                screen,
+                self._loop_frame("noise", layers["Ricsaj"]),
+                layers["Ricsaj"],
+            )
+        if self.outcome == "UNPLUGGED":
+            self._draw_layer(
+                screen,
+                self.art["pullout"][self._pullout_frame_index],
+                layers["Pullout"],
+            )
+        else:
+            self._draw_layer(screen, self.art["amp"], layers["Amp"])
 
-        crawl = layers["Crawl"]
-        start = crawl["start_position"]
-        end = crawl["end_position"]
-        crawl_position = (
-            start[0] + (end[0] - start[0]) * self._crawl_display_progress,
-            start[1] + (end[1] - start[1]) * self._crawl_display_progress,
-        )
-        self._blit_anchored(
-            screen,
-            self.art["crawl"][self._crawl_frame_index],
-            crawl_position,
-            crawl["anchor"],
-            crawl["scale"],
-        )
-        self._draw_layer(
-            screen,
-            self._loop_frame("sound_wave", layers["Hang"]),
-            layers["Hang"],
-        )
+            crawl = layers["Crawl"]
+            start = crawl["start_position"]
+            end = crawl["end_position"]
+            crawl_position = (
+                start[0] + (end[0] - start[0]) * self._crawl_display_progress,
+                start[1] + (end[1] - start[1]) * self._crawl_display_progress,
+            )
+            cheech_frame, cheech_spec = self._cheech_frame_and_spec()
+            self._blit_anchored(
+                screen,
+                cheech_frame,
+                crawl_position,
+                cheech_spec["anchor"],
+                cheech_spec["scale"],
+            )
+            if self._cheech_blink_closed():
+                idle_spec = layers["Idle"]
+                self._blit_anchored(
+                    screen,
+                    self.art["idle_blink"],
+                    crawl_position,
+                    idle_spec["anchor"],
+                    idle_spec["scale"],
+                )
+        if self.outcome == "UNPLUGGED" and self._pullout_music_cut:
+            self._draw_silence_line(screen)
+        else:
+            self._draw_layer(
+                screen,
+                self._loop_frame("sound_wave", layers["Hang"]),
+                layers["Hang"],
+            )
         self._draw_layer(screen, self.art["highway"], layers["NoteHighway"])
 
     @staticmethod
@@ -1245,10 +1635,292 @@ class HarleycasterSoloGame:
         screen.blit(shadow, rect.move(2, 2))
         screen.blit(text, rect)
 
+    def _hud_font(self, size):
+        size = max(7, int(size))
+        if size not in self._hud_font_cache:
+            path = HUD_FONT_PATH if HUD_FONT_PATH.is_file() else FONT_PATH
+            self._hud_font_cache[size] = pygame.font.Font(str(path), size)
+        return self._hud_font_cache[size]
+
+    def _fit_hud_text(self, label, bounds, max_size, min_size=7,
+                      color=(255, 246, 205), outline=2):
+        """Render a fixed-panel value, shrinking only when it must fit."""
+        width, height = int(bounds[2]), int(bounds[3])
+        for size in range(int(max_size), int(min_size) - 1, -1):
+            surface = self._outlined_text(
+                self._hud_font(size), label, color,
+                outline=(22, 5, 8), width=outline,
+            )
+            if surface.get_width() <= width and surface.get_height() <= height:
+                return surface
+        return self._outlined_text(
+            self._hud_font(min_size), label, color,
+            outline=(22, 5, 8), width=1,
+        )
+
+    @staticmethod
+    def _hud_heat_color(level):
+        level = max(0.0, min(1.0, float(level)))
+        if level <= .5:
+            amount = level / .5
+            return (
+                round(44 + (255 - 44) * amount),
+                round(235 + (220 - 235) * amount),
+                round(48 + (42 - 48) * amount),
+            )
+        amount = (level - .5) / .5
+        return (
+            255,
+            round(220 + (48 - 220) * amount),
+            round(42 + (28 - 42) * amount),
+        )
+
+    @staticmethod
+    def _center_hud_text(target, surface, bounds):
+        rect = surface.get_rect(center=(
+            int(bounds[0]) + int(bounds[2]) // 2,
+            int(bounds[1]) + int(bounds[3]) // 2,
+        ))
+        target.blit(surface, rect)
+
+    def _draw_combo_meter(self, screen):
+        spec = self.scene_layout["hud"]["combo"]
+        frame = self.art["hud_combo"]
+        meter = pygame.Surface(frame.get_size(), pygame.SRCALPHA).convert_alpha()
+        meter.blit(frame, (0, 0))
+        maximum = max(1.0, float(spec.get("max_value", UPPER_CAMERA_COMBO_CAP)))
+        progress = max(0.0, min(1.0, float(self.combo) / maximum))
+        heat = self._overdrive_visual
+        pulse = self._overdrive_pulse()
+
+        if progress > 0.0:
+            tube = pygame.Rect(spec["tube_rect"])
+            if heat > .0:
+                glow = pygame.Surface(frame.get_size(), pygame.SRCALPHA)
+                glow_strength = round((55 + 75 * pulse) * heat)
+                for padding, alpha_scale in ((15, .30), (9, .55), (4, 1.0)):
+                    glow_rect = tube.inflate(padding, padding)
+                    pygame.draw.rect(
+                        glow, (255, 224, 92, round(glow_strength * alpha_scale)),
+                        glow_rect, width=max(2, padding // 3), border_radius=10,
+                    )
+                bulb_glow = pygame.Rect(spec["bulb_rect"]).inflate(18, 18)
+                pygame.draw.ellipse(
+                    glow, (255, 232, 115, round(glow_strength * .8)),
+                    bulb_glow, width=7,
+                )
+                meter.blit(glow, (0, 0))
+            fill_height = max(2, round(tube.height * progress))
+            fill_top = tube.bottom - fill_height
+            for y in range(fill_top, tube.bottom):
+                level = (tube.bottom - y) / float(tube.height)
+                color = self._hud_heat_color(level)
+                if heat > .0:
+                    hot = self._mix_color(
+                        (255, 218, 72), (255, 255, 224), .48 + .52 * pulse)
+                    color = self._mix_color(color, hot, heat)
+                pygame.draw.line(
+                    meter, color,
+                    (tube.left, y), (tube.right - 1, y),
+                )
+            if heat > .0:
+                # Small procedural flame tongues make the full meter feel
+                # overheated without adding another animated asset sequence.
+                for index in range(5):
+                    phase = self.visual_time * (8.0 + index * .37) + index * 1.7
+                    base_x = tube.left + 2 + index * (tube.width - 4) / 4.0
+                    height = (7.0 + 7.0 * (.5 + .5 * math.sin(phase))) * heat
+                    tip_x = base_x + math.sin(phase * .73) * 3.0
+                    flame_color = self._mix_color(
+                        (255, 190, 32), (255, 255, 224),
+                        .35 + .65 * pulse,
+                    )
+                    pygame.draw.polygon(meter, flame_color, (
+                        (round(base_x - 3), fill_top + 3),
+                        (round(base_x + 3), fill_top + 3),
+                        (round(tip_x), round(fill_top - height)),
+                    ))
+            bulb_color = self._hud_heat_color(progress * .25)
+            if heat > .0:
+                hot = self._mix_color(
+                    (255, 214, 62), (255, 255, 230), .42 + .58 * pulse)
+                bulb_color = self._mix_color(bulb_color, hot, heat)
+            pygame.draw.ellipse(
+                meter,
+                bulb_color,
+                pygame.Rect(spec["bulb_rect"]),
+            )
+            bulb = pygame.Rect(spec["bulb_rect"])
+            pygame.draw.ellipse(
+                meter, (235, 255, 213, 190),
+                pygame.Rect(bulb.x + 9, bulb.y + 7, 9, 14),
+            )
+
+        value_bounds = spec["value_rect"]
+        value = self._fit_hud_text(
+            str(self.combo), value_bounds, 25, min_size=12, outline=2,
+        )
+        self._center_hud_text(meter, value, value_bounds)
+        meter_position = tuple(spec["position"])
+        screen.blit(meter, meter_position)
+        multiplier = self._combo_multiplier()
+        if multiplier > 1:
+            # Two smooth beats each second, independent of tube heat speed.
+            badge_pulse = .5 - .5 * math.cos(4.0 * math.pi * self.visual_time)
+            label_color = self._mix_color(
+                (255, 207, 55), (255, 255, 224), .45 + .55 * badge_pulse)
+            badge = self._outlined_text(
+                self._hud_font(25), f"{multiplier}X", label_color,
+                outline=(72, 18, 3), width=3,
+            )
+            badge_scale = .90 + .25 * badge_pulse
+            badge = self._scale(badge, (
+                max(1, round(badge.get_width() * badge_scale)),
+                max(1, round(badge.get_height() * badge_scale)),
+            ))
+            badge_rect = badge.get_rect(center=(
+                meter_position[0] + frame.get_width() // 2,
+                max(15, meter_position[1] - 13),
+            ))
+            if meter_position[1] < badge.get_height() + 8:
+                badge_rect.midleft = (
+                    meter_position[0] + frame.get_width() - 4,
+                    meter_position[1] + 20,
+                )
+            screen.blit(badge, badge_rect)
+
+    def _draw_score_meter(self, screen):
+        spec = self.scene_layout["hud"]["score"]
+        plaque = self.art["hud_score"]
+        panel = pygame.Surface(plaque.get_size(), pygame.SRCALPHA).convert_alpha()
+        panel.blit(plaque, (0, 0))
+        bounds = spec["value_rect"]
+        value = self._fit_hud_text(
+            str(max(0, int(self.score))), bounds, 29, min_size=12, outline=2,
+        )
+        self._center_hud_text(panel, value, bounds)
+        screen.blit(panel, tuple(spec["position"]))
+
+    def _draw_miss_meter(self, screen):
+        spec = self.scene_layout["hud"]["miss"]
+        frame = self.art["hud_miss"]
+        panel = pygame.Surface(frame.get_size(), pygame.SRCALPHA).convert_alpha()
+        panel.blit(frame, (0, 0))
+        track = pygame.Rect(spec["track_rect"])
+        limit = max(1, int(self.rules["misses"]))
+        progress = max(0.0, min(1.0, float(self.misses) / limit))
+        if progress > 0.0:
+            fill = track.copy()
+            fill.width = max(1, round(track.width * progress))
+            pygame.draw.rect(panel, (237, 25, 34), fill, border_radius=3)
+            pygame.draw.line(
+                panel, (255, 151, 126),
+                (fill.left + 2, fill.top + 1),
+                (max(fill.left + 2, fill.right - 2), fill.top + 1),
+            )
+        for index in range(1, limit):
+            x = round(track.left + track.width * index / limit)
+            pygame.draw.line(
+                panel, (91, 47, 29),
+                (x, track.top), (x, track.bottom - 1),
+            )
+        bounds = spec["value_rect"]
+        value = self._fit_hud_text(
+            f"MISS {self.misses}/{limit}", bounds, 12,
+            min_size=8, outline=1,
+        )
+        self._center_hud_text(panel, value, bounds)
+        screen.blit(panel, tuple(spec["position"]))
+
+    def _draw_gameplay_hud(self, screen):
+        self._draw_combo_meter(screen)
+        self._draw_score_meter(screen)
+        self._draw_miss_meter(screen)
+
+    def _draw_pullout_sparks(self, screen):
+        for particle in self._pullout_particles:
+            remaining = 1.0 - particle["age"] / particle["life"]
+            if remaining <= 0.0:
+                continue
+            x, y = particle["x"], particle["y"]
+            tail_scale = .016 + .012 * remaining
+            tail = (
+                round(x - particle["vx"] * tail_scale),
+                round(y - particle["vy"] * tail_scale),
+            )
+            head = (round(x), round(y))
+            glow = (
+                255,
+                max(80, round(205 * remaining)),
+                max(20, round(75 * remaining)),
+            )
+            pygame.draw.line(
+                screen, glow, tail, head, max(1, particle["size"])
+            )
+            pygame.draw.circle(
+                screen,
+                (255, 250, 205),
+                head,
+                max(1, particle["size"] - 1),
+            )
+
+    def _pullout_flash_active(self):
+        return (
+            self.outcome == "UNPLUGGED"
+            and PULLOUT_MUSIC_CUT_FRAME
+            <= self._pullout_frame_index
+            < PULLOUT_MUSIC_CUT_FRAME + PULLOUT_FLASH_FRAMES
+        )
+
     @staticmethod
     def _mix_color(first, second, amount):
         return tuple(round(a + (b - a) * amount)
                      for a, b in zip(first, second))
+
+    def _overdrive_pulse(self):
+        speed = 7.0 + self._combo_multiplier() * 1.2
+        return .5 + .5 * math.sin(self.visual_time * speed)
+
+    def _heated_note_palette(self, lane):
+        lane_color = LANE_COLORS[lane]
+        heat = max(0.0, min(1.0, self._overdrive_visual))
+        pulse = self._overdrive_pulse()
+        hot = self._mix_color(
+            (255, 205, 48), (255, 255, 224), .40 + .60 * pulse)
+        core = self._mix_color(lane_color, hot, heat)
+        light = self._mix_color(core, (255, 255, 240), .58)
+        deep = self._mix_color(core, (22, 10, 28), .26)
+        return core, lane_color, light, deep
+
+    def _draw_note_glow(self, screen, x, y, half_width, half_height, alpha=255):
+        heat = max(0.0, min(1.0, self._overdrive_visual))
+        if heat <= .01:
+            return
+        pulse = self._overdrive_pulse()
+        padding = 8 + round(4 * pulse)
+        glow = pygame.Surface(
+            ((half_width + padding) * 2, (half_height + padding) * 2),
+            pygame.SRCALPHA,
+        )
+        glow_alpha = round(alpha * heat * (54 + 46 * pulse) / 255.0)
+        pygame.draw.ellipse(
+            glow, (255, 226, 74, glow_alpha), glow.get_rect())
+        screen.blit(glow, glow.get_rect(center=(round(x), round(y))))
+
+    def _heated_hit_feedback(self, lane, frame_index):
+        pulse_step = round(self._overdrive_pulse() * 3)
+        key = (frame_index, pulse_step)
+        cached = self._heated_feedback_cache[lane]
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        source = self.art["hit_feedback"][lane][frame_index]
+        hot = source.copy()
+        hot.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MULT)
+        color = self._mix_color(
+            (255, 197, 42), (255, 255, 220), pulse_step / 3.0)
+        hot.fill((*color, 0), special_flags=pygame.BLEND_RGB_ADD)
+        self._heated_feedback_cache[lane] = (key, hot)
+        return hot
 
     def _draw_sustain_body(self, screen, lane, head, tail, head_half_width):
         """Draw a tapered neon ribbon joining a sustain gem to its tail."""
@@ -1267,19 +1939,17 @@ class HarleycasterSoloGame:
                 (int(head_x - body_head_half - extra), int(head_y)),
             )
 
-        color = LANE_COLORS[lane]
-        light = self._mix_color(color, (255, 255, 240), .58)
-        deep = self._mix_color(color, (22, 10, 28), .34)
+        color, lane_color, light, deep = self._heated_note_palette(lane)
         pygame.draw.polygon(screen, (12, 8, 18), ribbon(4))
         pygame.draw.polygon(screen, deep, ribbon(1))
         pygame.draw.polygon(screen, color, ribbon())
         pygame.draw.aaline(
-            screen, light,
+            screen, lane_color if self._overdrive_visual > .01 else light,
             (int(tail_x - body_tail_half + 1), int(tail_y)),
             (int(head_x - body_head_half + 1), int(head_y)),
         )
         pygame.draw.aaline(
-            screen, light,
+            screen, lane_color if self._overdrive_visual > .01 else light,
             (int(tail_x + body_tail_half - 1), int(tail_y)),
             (int(head_x + body_head_half - 1), int(head_y)),
         )
@@ -1288,11 +1958,24 @@ class HarleycasterSoloGame:
             body_tail_half * 2, max(4, int(body_tail_half * .84)),
         )
         pygame.draw.ellipse(screen, color, tail_cap)
-        pygame.draw.ellipse(screen, light, tail_cap, 2)
+        pygame.draw.ellipse(
+            screen,
+            lane_color if self._overdrive_visual > .01 else light,
+            tail_cap, 1 if self._overdrive_visual > .01 else 2,
+        )
 
     def draw(self, screen):
         now = self.song_time
         self._draw_scene(screen)
+
+        # The pull-out sequence already contains Cheech and the amplifier.
+        # Keep its two-second cinematic clean, then reveal the result overlay.
+        if self.outcome == "UNPLUGGED":
+            self._draw_pullout_sparks(screen)
+            if self._pullout_flash_active():
+                screen.fill((255, 255, 255))
+            if not self._pullout_complete:
+                return
 
         for note in self.notes:
             missed_visual = self._miss_note_visual(note) if note.judged else None
@@ -1327,6 +2010,8 @@ class HarleycasterSoloGame:
                     (x, int(y)), (tail_x, int(tail_start)), half_width,
                 )
             if note_alpha < 255:
+                self._draw_note_glow(
+                    screen, x, y, half_width, half_height, note_alpha)
                 sprite = pygame.Surface(
                     ((half_width + 4) * 2, (half_height + 4) * 2),
                     pygame.SRCALPHA,
@@ -1341,13 +2026,20 @@ class HarleycasterSoloGame:
                     sprite, (13, 10, 20, note_alpha), shadow
                 )
                 pygame.draw.ellipse(
-                    sprite, (*LANE_COLORS[note.lane], note_alpha), note_rect
+                    sprite,
+                    (*self._heated_note_palette(note.lane)[0], note_alpha),
+                    note_rect,
                 )
+                rim = self._heated_note_palette(note.lane)[1]
                 pygame.draw.ellipse(
-                    sprite, (255, 249, 209, note_alpha), note_rect, 2
+                    sprite,
+                    (*(rim if self._overdrive_visual > .01
+                       else (255, 249, 209)), note_alpha),
+                    note_rect, 1 if self._overdrive_visual > .01 else 2,
                 )
                 screen.blit(sprite, sprite.get_rect(center=(x, round(y))))
                 continue
+            self._draw_note_glow(screen, x, y, half_width, half_height)
             shadow = pygame.Rect(
                 x - half_width - 3,
                 int(y) - half_height + 1,
@@ -1361,8 +2053,13 @@ class HarleycasterSoloGame:
                 half_height * 2,
             )
             pygame.draw.ellipse(screen, (13, 10, 20), shadow)
-            pygame.draw.ellipse(screen, LANE_COLORS[note.lane], note_rect)
-            pygame.draw.ellipse(screen, (255, 249, 209), note_rect, 2)
+            note_color, lane_rim, _, _ = self._heated_note_palette(note.lane)
+            pygame.draw.ellipse(screen, note_color, note_rect)
+            pygame.draw.ellipse(
+                screen,
+                lane_rim if self._overdrive_visual > .01 else (255, 249, 209),
+                note_rect, 1 if self._overdrive_visual > .01 else 2,
+            )
 
         hit_fps = float(self.scene_layout["hit_feedback"]["fps"])
         highway_spec = self.scene_layout["layers"]["NoteHighway"]
@@ -1371,13 +2068,12 @@ class HarleycasterSoloGame:
                 continue
             sequence = self.art["hit_feedback"][lane]
             frame_index = min(len(sequence) - 1, int(elapsed * hit_fps))
-            self._draw_layer(screen, sequence[frame_index], highway_spec)
+            frame = sequence[frame_index]
+            if self._overdrive_visual > .01:
+                frame = self._heated_hit_feedback(lane, frame_index)
+            self._draw_layer(screen, frame, highway_spec)
 
-        self._draw_text(screen, self.font_hud, f"SCORE {self.score:,}", (10, 5))
-        self._draw_text(screen, self.font_hud,
-                        f"MISS {self.misses}/{self.rules['misses']}",
-                        (320, 16), center=True)
-        self._draw_text(screen, self.font_hud, f"COMBO x{self.combo}", (480, 5))
+        self._draw_gameplay_hud(screen)
         if (self.last_judgement == "MISS!"
                 and now < self.judgement_until):
             self._draw_text(screen, self.font_judgement,
