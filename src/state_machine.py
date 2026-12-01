@@ -91,6 +91,7 @@ class StateMachine:
     MINIGAME_DONE_RETRY_WINDOW_SEC = 3.0
     SUMMARY_DONE_RETRY_SEC = 0.25
     SUMMARY_DONE_RETRY_WINDOW_SEC = 3.0
+    GAMEOVER_EXIT_RETRY_SEC = 0.5
     MODE_CONFIRM_DURATION_SEC = 2.25
     MAYHEM_CELEBRATION_SEC = 3.0
     MAYHEM_DONE_RETRY_SEC = 0.25
@@ -180,6 +181,8 @@ class StateMachine:
         self._highscore_end_time = 0.0
         self._pending_highscore_check = None  # Ebbe mentjük a végleges pontot
         self._pending_game_over = False  # True, ha ez a SUMMARY valodi GAMEOVER-bol jott (NEXT-nel False)
+        self._gameover_exit_pending = None
+        self._gameover_exit_next_send = 0.0
         self.pending_highscore_player = 1    # melyik player ért GAMEOVER-t
         self.name_entry = NameEntryController()
 
@@ -335,6 +338,22 @@ class StateMachine:
             self.name_entry_title = None
 
     def handle_event(self, event: GameEvent):
+        # Exit/Exit1 is complete only when the firmware reports attract.
+        # Until then its cabinet buttons still belong to name entry, so a
+        # repeated Start must not open the GUI's next player selector.
+        if getattr(self, "_gameover_exit_pending", None) is not None:
+            if event.kind == "ATTRACT":
+                print("[gameover] firmware attract confirmed")
+                self._gameover_exit_pending = None
+                return
+            if event.kind == "GAME_START":
+                # An authoritative new game also makes the old exit obsolete.
+                self._gameover_exit_pending = None
+            elif event.kind in (
+                "START", "PLAYER_PRESS", "PLAYERCOUNT_NEXT", "PLUNGER",
+                "FLIPPER_LEFT", "FLIPPER_RIGHT", "SERVICE_MENU_ENTER",
+            ):
+                return
         # Az analog teszt valaszai kizarolag a szerviz menue: ~5 Hz-en jonnek,
         # ezert nem naplozzuk oket a recent_events-be (elmosnak minden mast),
         # es nincs jatek-allapotra gyakorolt hatasuk sem.
@@ -1235,11 +1254,27 @@ class StateMachine:
                 self.state = AppState.SCORE
 
     def _send_exit_to_firmware(self, variant: str):
-        """A jatekveg-folyam legvegen szolunk a firmware-nek, hogy vege -
-        az Arduino erre az A13-as vonalon ujrainditja magat, es friss
-        attract modban var. E nelkul a gep ORORKRE a hiscore-modban
-        (intmon == 2) ragadna minden jatek utan!"""
-        if self.serial_reader is not None and hasattr(self.serial_reader, "send_raw"):
+        """Retry the game-over exit until firmware confirms with Attract.
+
+        Keep the pending command even when the serial write fails: it must
+        survive a temporary disconnect. Mock mode has no firmware to wait for.
+        """
+        if (self.serial_reader is None
+                or getattr(self.serial_reader, "has_connected", True) is False):
+            return
+        self._gameover_exit_pending = variant
+        self._gameover_exit_next_send = 0.0
+        self._service_gameover_exit_protocol(time.monotonic())
+
+    def _service_gameover_exit_protocol(self, now: float):
+        variant = self._gameover_exit_pending
+        if variant is None or now < self._gameover_exit_next_send:
+            return
+        # No retry deadline: giving up would leave intmon == 2 forever.
+        self._gameover_exit_next_send = now + self.GAMEOVER_EXIT_RETRY_SEC
+        if hasattr(self.serial_reader, "send_line"):
+            self.serial_reader.send_line(variant)
+        elif hasattr(self.serial_reader, "send_raw"):
             self.serial_reader.send_raw(variant + "\n")
 
     def _send_service_exit_to_firmware(self):
@@ -1562,6 +1597,7 @@ class StateMachine:
             self.service_menu.tick(protocol_now)
         self._service_minigame_protocol(protocol_now)
         self._service_summary_protocol(protocol_now)
+        self._service_gameover_exit_protocol(protocol_now)
         self._service_mayhem_protocol(protocol_now)
 
         if self.state == AppState.HARLEYCASTER_LOBBY:

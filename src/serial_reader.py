@@ -64,6 +64,9 @@ class SerialReader:
         # egyszeru, egy-irou/egy-olvaso esetben.
         self.raw_log = deque(maxlen=self.RAW_LOG_MAXLEN)
         self._ser = None  # az elo kapcsolat (send_raw hasznalja; a szal kezeli)
+        # Latched across disconnects: keyboard-only development has no board
+        # to ACK an exit, but a game with real hardware must retry on reconnect.
+        self.has_connected = False
         self._write_lock = threading.Lock()
         # Tartalek heartbeat a soros olvasoszalon. A state machine tovabbra is
         # kuld sajat ALIVE-ot, de egy lassu render/audio/file-IO frame igy nem
@@ -135,6 +138,7 @@ class SerialReader:
                 with serial.Serial(active_port, self.baudrate, timeout=0.1) as ser:
                     print(f"[serial] csatlakozva: {active_port}")
                     self._ser = ser
+                    self.has_connected = True
                     with self._sensor_log_lock:
                         if self._sensor_log_desired_active:
                             self._sensor_log_acknowledged = False

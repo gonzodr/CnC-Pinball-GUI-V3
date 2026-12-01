@@ -125,6 +125,14 @@ NAME_ENTRY --(kész)--> HIGHSCORE (5s) --> attract-loop
 SCORE --(MG_START,<session>)--> MINIGAME --(MG_DONE/ACK)--> SCORE
 ```
 
+A normál játék és a módmenüből indított minigame közös játéklezárása
+`Exit` / `Exit1` paranccsal történik. A GUI 500 ms-onként újraküldi ezt,
+amíg a firmware `Attract` választ nem ad, átmeneti soros kapcsolatvesztés
+után is. Várakozás közben az attract képernyő már látható, de a cabinet
+gombjai nem indítanak új játékot. A firmware-nek attract módban is újra
+vissza kell igazolnia az ismételt kilépést, a kilépési hang újrajátszása
+nélkül; ehhez a GUI-t és a firmware-t együtt kell frissíteni.
+
 ### UFO Feature Wheel
 
 A ket jointos UFO-sorsolas az Arduinon tortenik. A firmware
