@@ -1,3 +1,12 @@
 # A shell szkriptek Linuxon futnak: CRLF-fel "bad interpreter" hibat adnak,
 # ezert a checkout mindig LF legyen, fuggetlenul a core.autocrlf-tol.
 *.sh text eol=lf
+
+# A szervizmenu root-helperei nincsenek .sh kiterjesztessel, igy a fenti
+# szabaly nem fedi oket. CRLF-fel a helper "bad interpreter"-t ad, a sudoers
+# fajlok sorvegi \r-je pedig csendben elrontja a jelszo nelkuli szabalyt -
+# es a kabinetben nincs mivel jelszot beirni.
+tools/cnc-raspi-config     text eol=lf
+tools/cnc-pinball-shutdown text eol=lf
+*.sudoers                  text eol=lf
+*.service                  text eol=lf

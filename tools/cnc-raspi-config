@@ -14,7 +14,14 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-printf 1 > /sys/class/vtconsole/vtcon1/bind
-printf 1 > /sys/class/graphics/fbcon/cursor_blink
+# A szoveges konzol visszakotese. Az fbcon - es vele egyutt a vtcon1 - csak
+# akkor regisztral, ha van CSATLAKOZTATOTT kijelzo; enelkul a /sys/class/
+# vtconsole alatt csak a vtcon0 (dummy device) letezik. Kabinetben van kijelzo,
+# tehat ott megvannak, de ha barmi miatt megsem, akkor set -e mellett egy
+# sikertelen iras itt megolne a szkriptet - pont azt a veszkijaratot, amiert
+# letezik (ez a halozat nelkul maradt gep egyetlen utja a raspi-confighoz).
+# Ezert nem fatalis hiba: ha nem megy, a raspi-config akkor is elinduljon.
+printf 1 > /sys/class/vtconsole/vtcon1/bind 2>/dev/null || true
+printf 1 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || true
 # Choose a free VT, wait for Finish, then return to the original VT.
 TERM=linux /usr/bin/openvt --switch --wait -- /bin/sh -c 'setterm --cursor on --blank 0; exec /usr/bin/raspi-config'
