@@ -1,0 +1,11 @@
+[Unit]
+Description=CnC Pinball: szenzornaplok feltoltese 10 percenkent
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+# Ha a gep kikapcsolva volt az esedekesseg idejen, bekapcsolas utan potolja.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

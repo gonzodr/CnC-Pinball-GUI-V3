@@ -1,0 +1,15 @@
+[Unit]
+Description=CnC Pinball: szenzornaplok feltoltese a home serverre
+# A halozat a pincében a telefon hotspotja, tehat gyakran egyszeruen nincs.
+# Ez nem hiba: a timer ujraprobalja, a .gz-k addig helyben varnak.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pinball
+Group=pinball
+EnvironmentFile=/etc/default/cnc-logsync
+ExecStart=/home/pinball/CnC-Pinball-GUI-V3/tools/sync_diagnostic_logs.sh
+# Halott halozaton se logjon be orokre.
+TimeoutStartSec=300
