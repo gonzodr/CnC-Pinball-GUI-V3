@@ -51,7 +51,25 @@ if [ "$PENDING" -eq 0 ]; then
   exit 0
 fi
 
-# 2. Feltoltes.
+# 2. Elerheto-e egyaltalan a cel?
+#
+# A pincei hotspot az ido nagy reszeben nincs bekapcsolva. Ha ilyenkor
+# egyszeruen hagynank elhasalni az rsync-et, a timer 10 percenkent "failed"
+# allapotba tenne a service-t, es egy VALODI hiba (rossz kulcs, tele lemez a
+# szerveren) elveszne a hamis riasztasok kozott. Ezert elobb megkerdezzuk a
+# Tailscale-t: ha a cel nincs fent, az nem hiba, csak varunk a kovetkezo
+# korig. Ha viszont elerheto es az rsync MEGIS elhasal, az valodi baj, es a
+# service joggal megy failed-be.
+DEST_HOST=${DEST%%:*}
+DEST_HOST=${DEST_HOST#*@}
+if command -v tailscale >/dev/null 2>&1; then
+  if ! tailscale ping -c 1 --timeout 8s "$DEST_HOST" >/dev/null 2>&1; then
+    echo "a cel ($DEST_HOST) most nem erheto el a tailneten - $PENDING fajl var a kovetkezo korre"
+    exit 0
+  fi
+fi
+
+# 3. Feltoltes.
 echo "feltoltes: $PENDING .gz -> $DEST"
 rsync -a --timeout=60 \
   -e "ssh -i $KEY -o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new" \
