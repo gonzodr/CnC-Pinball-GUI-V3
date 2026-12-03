@@ -394,6 +394,13 @@ class ServiceMenuController:
     _upload_thread = None
     _upload_result = None
     _archive_confirm_until = 0.0
+    _file_count_cache = None
+    _file_count_cache_at = 0.0
+
+    # A menu minden kepkockan ujrarajzolodik, es a cimkekben benne van a
+    # fajlok szama. Gyorsitotar nelkul ez masodpercenkent szaz feletti
+    # listdir-t jelentene az SD-kartyan, puszta kozmetikaert.
+    FILE_COUNT_CACHE_SEC = 1.0
 
     def _log_dir(self):
         reader = self.serial_reader
@@ -414,11 +421,30 @@ class ServiceMenuController:
         except OSError:
             return 0
 
+    def _file_counts(self):
+        """(varakozo, archivalt) parost ad, masodpercenkent legfeljebb egyszer
+        olvasva a lemezt."""
+        now = time.monotonic()
+        cached = self._file_count_cache
+        if cached is not None and now - self._file_count_cache_at < self.FILE_COUNT_CACHE_SEC:
+            return cached
+        counts = (
+            self._count_files(self._log_dir(), (".zip", ".gz", ".csv")),
+            self._count_files(self._archive_dir(), (".zip", ".gz")),
+        )
+        self._file_count_cache = counts
+        self._file_count_cache_at = now
+        return counts
+
+    def _invalidate_file_counts(self):
+        """Feltoltes vagy torles utan ne egy masodpercig hazudjon a cimke."""
+        self._file_count_cache = None
+
     def _archive_count(self):
-        return self._count_files(self._archive_dir(), (".zip", ".gz"))
+        return self._file_counts()[1]
 
     def _pending_upload_count(self):
-        return self._count_files(self._log_dir(), (".zip", ".gz", ".csv"))
+        return self._file_counts()[0]
 
     def _toggle_full_logging(self):
         reader = self.serial_reader
@@ -499,6 +525,7 @@ class ServiceMenuController:
         if result is None:
             return
         self._upload_result = None
+        self._invalidate_file_counts()
         code, out, err = result
         if code == -1:
             self.status_message = (f"A feltoltes {int(self.UPLOAD_TIMEOUT_SEC)} mp "
@@ -554,6 +581,7 @@ class ServiceMenuController:
                 removed += 1
             except OSError:
                 failed += 1
+        self._invalidate_file_counts()
         self.status_message = (f"Torolve: {removed} naplo"
                                + (f", {failed} nem torolheto" if failed else ""))
 
