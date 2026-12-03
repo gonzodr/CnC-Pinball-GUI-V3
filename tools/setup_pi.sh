@@ -80,11 +80,12 @@ step_services() {
 
   # A helperek root tulajdonu, argumentum nelkul futtathato inditok. Csak
   # ezeket engedi jelszo nelkul a sudoers, nem altalanos sudo-jogot adunk.
-  for helper in cnc-raspi-config cnc-pinball-shutdown; do
+  for helper in cnc-raspi-config cnc-pinball-shutdown cnc-wifi; do
     say "$helper"
     case "$helper" in
       cnc-raspi-config)     dropin=cnc-pinball-raspi-config ;;
       cnc-pinball-shutdown) dropin=cnc-pinball-shutdown ;;
+      cnc-wifi)             dropin=cnc-pinball-wifi ;;
     esac
     sudo install -o root -g root -m 0755 "$REPO/tools/$helper" "/usr/local/sbin/$helper"
     sed "s#$OLD#$CNC_USER#g" "$REPO/tools/$helper.sudoers" > "$TMP/$helper.sudoers"

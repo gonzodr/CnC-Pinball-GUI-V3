@@ -25,6 +25,7 @@ import pygame
 
 import arduino_port
 from gui_update import GuiUpdateWorker
+from wifi_manager import WifiManager, WifiWorker
 
 # A firmware effekt-tablaja innen olvasva (id + nev) - a Pi-n itt van a
 # firmware repo, ebbol flashel az F6 almenubeli updater is.
@@ -66,6 +67,7 @@ class ServiceMenuController:
         ("full_logging", "Teljes naplozas: OFF"),
         ("log_upload", "Naplok feltoltese"),
         ("log_archive_clear", "Archivalt naplok torlese"),
+        ("wifi", "Halozat / WiFi beallitasok"),
         ("light_test", "Light test (fenyeffektek)"),
         ("analog_test", "Analog bemenet-teszt (infra szenzorok)"),
     ]
@@ -115,6 +117,17 @@ class ServiceMenuController:
         self._upload_thread = None
         self._upload_result = None
         self._archive_confirm_until = 0.0
+        # --- WiFi kepernyo allapota ---
+        self.wifi = WifiManager()
+        self.wifi_worker = WifiWorker(self.wifi)
+        self.wifi_status = {}
+        self.wifi_profiles = []
+        self.wifi_networks = []
+        self.wifi_error = ""
+        self.wifi_busy_label = ""
+        self.wifi_add_ssid = ""
+        self.wifi_add_psk = ""
+        self._wifi_forget_confirm_until = 0.0
 
         self._text_input_buffer = ""
         self._pending_delete_index = None
@@ -326,8 +339,262 @@ class ServiceMenuController:
             self._start_log_upload()
         elif target == "log_archive_clear":
             self._clear_log_archive()
+        elif target == "wifi":
+            self._go_wifi()
         else:
             self.screen = target
+            self.cursor = 0
+
+    # --- Halozat / WiFi -----------------------------------------------
+    #
+    # Minden muvelet a cnc-wifi root burkolon at megy (lasd wifi_manager.py),
+    # mert a GUI felhasznaloja meg szkennelni sem jogosult. A lassu
+    # muveletek - szkenneles, kapcsolodas - hatterszalon futnak, kulonben
+    # a menu masodpercekre befagyna.
+
+    WIFI_FORGET_CONFIRM_SEC = 5.0
+    WIFI_ACTIONS = [
+        ("scan", "Halozatok keresese"),
+        ("add", "Uj halozat felvetele"),
+        ("refresh", "Allapot frissitese"),
+    ]
+
+    def _go_wifi(self):
+        self.screen = "wifi"
+        self.cursor = 0
+        self.wifi_error = ""
+        self._wifi_refresh()
+
+    def _wifi_start(self, cimke, fuggveny):
+        if self.wifi_worker is None:
+            self.wifi_error = "A WiFi kezelo nem erheto el."
+            return False
+        if not self.wifi_worker.start(cimke, fuggveny):
+            self.status_message = "Mar fut egy WiFi muvelet: %s" % self.wifi_busy_label
+            return False
+        self.wifi_busy_label = cimke
+        return True
+
+    def _wifi_refresh(self):
+        def munka():
+            allapot, hiba_a = self.wifi.status()
+            profilok, hiba_p = self.wifi.profiles()
+            return {"status": allapot, "profiles": profilok, "hiba": hiba_a or hiba_p}
+        return self._wifi_start("Allapot lekerdezese", munka)
+
+    def _wifi_scan(self):
+        def munka():
+            halozatok, hiba = self.wifi.scan()
+            return {"networks": halozatok, "hiba": hiba}
+        if self._wifi_start("Halozatok keresese", munka):
+            self.screen = "wifi_scan"
+            self.cursor = 0
+
+    def _poll_wifi(self):
+        """A tick() hivja minden kepkockaban."""
+        if self.wifi_worker is None:
+            return
+        eredmeny = self.wifi_worker.poll()
+        if eredmeny is None:
+            return
+        ertek, hiba = eredmeny
+        self.wifi_busy_label = ""
+        if hiba:
+            self.wifi_error = hiba
+            return
+        if not isinstance(ertek, dict):
+            return
+        self.wifi_error = ertek.get("hiba", "")
+        if "status" in ertek:
+            self.wifi_status = ertek["status"]
+        if "profiles" in ertek:
+            self.wifi_profiles = ertek["profiles"]
+            self.cursor = min(self.cursor, max(0, len(self.get_wifi_items()) - 1))
+        if "networks" in ertek:
+            self.wifi_networks = ertek["networks"]
+        if ertek.get("uzenet"):
+            self.status_message = ertek["uzenet"]
+        if ertek.get("frissits"):
+            self._wifi_refresh()
+
+    def get_wifi_items(self):
+        """(fajta, cimke, adat) harmasok - elobb a profilok, aztan a muveletek."""
+        elemek = []
+        for profil in self.wifi_profiles:
+            jelek = []
+            if profil.get("aktiv"):
+                jelek.append("AKTIV")
+            if profil.get("prioritas", 0) >= 200:
+                jelek.append("PREFERALT")
+            if not profil.get("tartos"):
+                jelek.append("nem tartos")
+            if not profil.get("autoconnect"):
+                jelek.append("auto ki")
+            cimke = profil.get("nev", "?")
+            if jelek:
+                cimke += "   [" + ", ".join(jelek) + "]"
+            cimke += "   prio %s" % profil.get("prioritas", 0)
+            elemek.append(("profile", cimke, profil))
+        for kulcs, cimke in self.WIFI_ACTIONS:
+            elemek.append(("action", cimke, kulcs))
+        return elemek
+
+    def _wifi_kijelolt(self):
+        elemek = self.get_wifi_items()
+        if not elemek:
+            return None
+        return elemek[min(self.cursor, len(elemek) - 1)]
+
+    def _handle_wifi(self, event):
+        elemek = self.get_wifi_items()
+        count = max(1, len(elemek))
+        if event.key == pygame.K_ESCAPE:
+            self._go_diagnostics()
+        elif event.key == pygame.K_UP:
+            self.cursor = (self.cursor - 1) % count
+        elif event.key == pygame.K_DOWN:
+            self.cursor = (self.cursor + 1) % count
+        elif event.key == pygame.K_RETURN:
+            self._activate_wifi_item()
+        elif event.key == pygame.K_p:
+            self._wifi_toggle_prefer()
+        elif event.key in (pygame.K_DELETE, pygame.K_BACKSPACE):
+            self._wifi_forget()
+
+    def _activate_wifi_item(self):
+        kijelolt = self._wifi_kijelolt()
+        if kijelolt is None:
+            return
+        fajta, _, adat = kijelolt
+        if fajta == "action":
+            if adat == "scan":
+                self._wifi_scan()
+            elif adat == "add":
+                self.wifi_add_ssid = ""
+                self.wifi_add_psk = ""
+                self.screen = "wifi_add_ssid"
+            elif adat == "refresh":
+                self._wifi_refresh()
+            return
+        if adat.get("aktiv"):
+            self.status_message = "Mar ezen a halozaton vagy."
+            return
+        nev = adat.get("nev", "")
+
+        def munka():
+            ok, hiba = self.wifi.connect(nev)
+            return {"hiba": hiba,
+                    "uzenet": ("Kapcsolodva: %s" % nev) if ok else "",
+                    "frissits": True}
+        self._wifi_start("Kapcsolodas: %s" % nev, munka)
+
+    def _wifi_toggle_prefer(self):
+        kijelolt = self._wifi_kijelolt()
+        if kijelolt is None or kijelolt[0] != "profile":
+            return
+        adat = kijelolt[2]
+        if not adat.get("tartos"):
+            self.status_message = "Ezt a netplan generalja - a prioritasa nem mentheto."
+            return
+        nev = adat.get("nev", "")
+        preferalt = adat.get("prioritas", 0) >= 200
+
+        def munka():
+            if preferalt:
+                ok, hiba = self.wifi.unprefer(nev)
+                uzenet = "Mar nem preferalt: %s" % nev
+            else:
+                ok, hiba = self.wifi.prefer(nev)
+                uzenet = "Preferalt halozat: %s" % nev
+            return {"hiba": hiba, "uzenet": uzenet if ok else "", "frissits": True}
+        self._wifi_start("Prioritas allitasa", munka)
+
+    def _wifi_forget(self):
+        kijelolt = self._wifi_kijelolt()
+        if kijelolt is None or kijelolt[0] != "profile":
+            return
+        adat = kijelolt[2]
+        if adat.get("aktiv"):
+            self.status_message = "Ez az eppen hasznalt halozat - elobb valts masikra."
+            return
+        if not adat.get("tartos"):
+            self.status_message = "Ezt a netplan generalja, innen nem torolheto."
+            return
+        nev = adat.get("nev", "")
+        most = time.monotonic()
+        if most > self._wifi_forget_confirm_until:
+            self._wifi_forget_confirm_until = most + self.WIFI_FORGET_CONFIRM_SEC
+            self.status_message = "Biztos? Nyomd meg megegyszer: %s torlese" % nev
+            return
+        self._wifi_forget_confirm_until = 0.0
+
+        def munka():
+            ok, hiba = self.wifi.forget(nev)
+            return {"hiba": hiba, "uzenet": ("Torolve: %s" % nev) if ok else "", "frissits": True}
+        self._wifi_start("Torles: %s" % nev, munka)
+
+    def _handle_wifi_scan(self, event):
+        count = max(1, len(self.wifi_networks))
+        if event.key == pygame.K_ESCAPE:
+            self.screen = "wifi"
+            self.cursor = 0
+        elif event.key == pygame.K_UP:
+            self.cursor = (self.cursor - 1) % count
+        elif event.key == pygame.K_DOWN:
+            self.cursor = (self.cursor + 1) % count
+        elif event.key == pygame.K_RETURN and self.wifi_networks:
+            halozat = self.wifi_networks[min(self.cursor, len(self.wifi_networks) - 1)]
+            self.wifi_add_ssid = halozat.get("ssid", "")
+            self.wifi_add_psk = ""
+            self.screen = "wifi_add_psk"
+            self.cursor = 0
+
+    def _handle_wifi_add_ssid(self, event):
+        if event.key == pygame.K_ESCAPE:
+            self.screen = "wifi"
+            self.cursor = 0
+        elif event.key == pygame.K_RETURN:
+            if self.wifi_add_ssid.strip():
+                self.screen = "wifi_add_psk"
+            else:
+                self.status_message = "Az SSID nem lehet ures."
+        elif event.key == pygame.K_BACKSPACE:
+            self.wifi_add_ssid = self.wifi_add_ssid[:-1]
+        else:
+            betu = getattr(event, "unicode", "")
+            if betu and betu.isprintable() and len(self.wifi_add_ssid) < 32:
+                self.wifi_add_ssid += betu
+
+    def _handle_wifi_add_psk(self, event):
+        if event.key == pygame.K_ESCAPE:
+            self.screen = "wifi_add_ssid"
+        elif event.key == pygame.K_RETURN:
+            self._wifi_add_network()
+        elif event.key == pygame.K_BACKSPACE:
+            self.wifi_add_psk = self.wifi_add_psk[:-1]
+        else:
+            betu = getattr(event, "unicode", "")
+            if betu and betu.isprintable() and len(self.wifi_add_psk) < 63:
+                self.wifi_add_psk += betu
+
+    def _wifi_add_network(self):
+        ssid = self.wifi_add_ssid.strip()
+        jelszo = self.wifi_add_psk
+        if not ssid:
+            self.status_message = "Az SSID nem lehet ures."
+            return
+        # A WPA-PSK rovidebb jelszot nem fogad el; jobb itt megfogni, mint
+        # az nmcli hibajaval szembesulni a halozat felvetele kozben.
+        if jelszo and len(jelszo) < 8:
+            self.status_message = "A WPA jelszo legalabb 8 karakter."
+            return
+
+        def munka():
+            ok, hiba = self.wifi.add(ssid, jelszo)
+            return {"hiba": hiba, "uzenet": ("Felveve: %s" % ssid) if ok else "", "frissits": True}
+        if self._wifi_start("Halozat felvetele", munka):
+            self.wifi_add_psk = ""
+            self.screen = "wifi"
             self.cursor = 0
 
     def _go_diagnostics(self):
@@ -395,6 +662,18 @@ class ServiceMenuController:
     _upload_result = None
     _archive_confirm_until = 0.0
     _file_count_cache = None
+    # A tesztek object.__new__-val keszitenek peldanyt, igy az __init__
+    # kimarad - ezeknek osztalyszinten is letezniuk kell.
+    wifi = None
+    wifi_worker = None
+    wifi_status = {}
+    wifi_profiles = []
+    wifi_networks = []
+    wifi_error = ""
+    wifi_busy_label = ""
+    wifi_add_ssid = ""
+    wifi_add_psk = ""
+    _wifi_forget_confirm_until = 0.0
     _file_count_cache_at = 0.0
 
     # A menu minden kepkockan ujrarajzolodik, es a cimkekben benne van a
@@ -758,6 +1037,7 @@ class ServiceMenuController:
     def tick(self, now=None):
         """Ujrakuldi az EEPROM-parancsot, amig nyugtazas vagy timeout nem jon."""
         self._poll_log_upload()
+        self._poll_wifi()
         if self.screen != "analog_test" or not self.analog_save_pending:
             return
         self._service_analog_save(time.monotonic() if now is None else now)

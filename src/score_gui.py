@@ -3439,6 +3439,10 @@ class ScoreGUI:
             "updates": "FIRMWARE FRISSITES",
             "gui_update": "GUI FRISSITES",
             "shutdown_confirm": "FLIPPER LEALLITASA",
+            "wifi": "HALOZAT / WIFI",
+            "wifi_scan": "LATHATO HALOZATOK",
+            "wifi_add_ssid": "UJ HALOZAT - NEV",
+            "wifi_add_psk": "UJ HALOZAT - JELSZO",
         }
         title_surf = self.font_service_title.render(title_map.get(controller.screen, ""), True, (255, 255, 255))
         self.screen.blit(title_surf, (30, 24))
@@ -3712,6 +3716,66 @@ class ScoreGUI:
             for i, line in enumerate(controller.get_version_info_lines()):
                 self._draw_service_line(line, y + i * line_h, False)
             hint = "Esc: vissza"
+
+        elif controller.screen == "wifi":
+            allapot = controller.wifi_status or {}
+            fejlec = []
+            if controller.wifi_busy_label:
+                fejlec.append("... %s" % controller.wifi_busy_label)
+            fejlec.append("Halozat: %s   jel: %s%%   IP: %s" % (
+                allapot.get("ssid") or "(nincs kapcsolat)",
+                allapot.get("signal") or "?",
+                (allapot.get("ip") or "-").split("/")[0],
+            ))
+            fejlec.append("Tailscale: %s   %s" % (
+                allapot.get("tailscale_ip") or "-",
+                (allapot.get("tailscale_state") or "")[:40],
+            ))
+            if (allapot.get("metered") or "").lower() in ("yes", "1", "true"):
+                fejlec.append("FIGYELEM: ez a kapcsolat mobiladatkent van jelolve.")
+            for i, sor in enumerate(fejlec):
+                self._draw_service_line(sor, y + i * line_h, False)
+            lista_y = y + (len(fejlec) + 1) * line_h
+            elemek = controller.get_wifi_items()
+            if not elemek:
+                self._draw_service_line("(nincs adat - valaszd az Allapot frissitese pontot)",
+                                        lista_y, False)
+            for i, (_, label, _) in enumerate(elemek):
+                self._draw_service_line(label, lista_y + i * line_h, i == controller.cursor)
+            if controller.wifi_error:
+                self._draw_service_line("HIBA: " + controller.wifi_error[:70],
+                                        lista_y + (len(elemek) + 1) * line_h, False)
+            hint = "Enter: kapcsolodas / muvelet   P: preferalt ki-be   Del: elfelejtes   Esc: vissza"
+
+        elif controller.screen == "wifi_scan":
+            if controller.wifi_busy_label:
+                self._draw_service_line("... %s" % controller.wifi_busy_label, y, False)
+            elif not controller.wifi_networks:
+                self._draw_service_line("(nem talaltunk halozatot)", y, False)
+            for i, halo in enumerate(controller.wifi_networks[:14]):
+                cimke = "%-28s %3s%%  %s" % (
+                    str(halo.get("ssid", ""))[:28], halo.get("jel", "?"),
+                    halo.get("biztonsag", ""),
+                )
+                self._draw_service_line(cimke, y + (i + 1) * line_h, i == controller.cursor)
+            hint = "Enter: ezt veszem fel   Esc: vissza"
+
+        elif controller.screen == "wifi_add_ssid":
+            self._draw_service_line("A halozat neve (SSID):", y, False)
+            self._draw_service_line(controller.wifi_add_ssid + "_", y + line_h, True)
+            self._draw_service_line("Billentyuzetrol irhato. A listabol valasztva",
+                                    y + line_h * 3, False)
+            self._draw_service_line("ezt a lepest at is ugorhatod.", y + line_h * 4, False)
+            hint = "Enter: tovabb a jelszora   Esc: megse"
+
+        elif controller.screen == "wifi_add_psk":
+            self._draw_service_line("Halozat: %s" % controller.wifi_add_ssid, y, False)
+            self._draw_service_line("Jelszo:", y + line_h * 2, False)
+            self._draw_service_line("*" * len(controller.wifi_add_psk) + "_",
+                                    y + line_h * 3, True)
+            self._draw_service_line("Ures jelszo = nyilt halozat. A WPA legalabb 8 karakter.",
+                                    y + line_h * 5, False)
+            hint = "Enter: halozat felvetele   Esc: vissza a nevhez"
 
         if controller.status_message:
             status_surf = self.font_service_item.render(controller.status_message, True, (120, 220, 120))

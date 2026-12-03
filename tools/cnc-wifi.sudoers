@@ -1,0 +1,7 @@
+# A masik ket helperrel ellentetben a cnc-wifi-nek argumentumot KELL kapnia
+# (status, profiles, scan, connect <profil>, prefer <profil>, add <ssid>,
+# forget <profil>), ezert itt nem lehet ures argumentumlistara szukiteni.
+# A vedelmet maga a szkript adja: csak a benne felsorolt muveleteket vegzi,
+# a profilnevet letezo WiFi profilra ellenorzi, es a jelszot STDIN-rol veszi
+# at, hogy ne kerulhessen bele a processzlistaba vagy a sudo naplojaba.
+gonzodr ALL=(root) NOPASSWD: /usr/local/sbin/cnc-wifi

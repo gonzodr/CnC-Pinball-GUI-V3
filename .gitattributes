@@ -8,5 +8,6 @@
 # es a kabinetben nincs mivel jelszot beirni.
 tools/cnc-raspi-config     text eol=lf
 tools/cnc-pinball-shutdown text eol=lf
+tools/cnc-wifi             text eol=lf
 *.sudoers                  text eol=lf
 *.service                  text eol=lf
