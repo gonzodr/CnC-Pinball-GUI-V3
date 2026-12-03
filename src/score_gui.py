@@ -24,6 +24,12 @@ import os
 import sys
 
 from particle_settings import ParticleSettingsManager
+try:
+    # Csak a kabinet Pi-jen hasznaljuk (kmsdrm); mashol az import is
+    # elmaradhat, ezert nem kotelezo fuggoseg.
+    from gl_present import GLPresenter
+except Exception:  # pragma: no cover - fejlesztoi gepen nincs GLES2
+    GLPresenter = None
 from game_modes import (
     ARCADE_MUNCHIES,
     ARCADE_PUFF_N_RIFF,
@@ -630,6 +636,8 @@ class ScoreGUI:
         self.font_card_name = None
         self.font_card_score = None
         self.active = False
+        # Nyers GL kikuldes a kabinet Pi-jen; mashol None marad.
+        self._presenter = None
 
         self.background = None
         self.mode_backgrounds = {}
@@ -706,6 +714,25 @@ class ScoreGUI:
         self._particle_editor_burst = None
         self._particle_editor_next_spawn = None
 
+    def _native_display_size(self):
+        """A kijelzo nativ felbontasa a GL kikuldeshez.
+
+        Ha barmiert nem deritheto ki, a vaszon meretere esunk vissza -
+        az mindig ervenyes mod, csak nem tolti ki a kepernyot."""
+        try:
+            sizes = pygame.display.get_desktop_sizes()
+            if sizes and sizes[0][0] > 0 and sizes[0][1] > 0:
+                return (int(sizes[0][0]), int(sizes[0][1]))
+        except Exception:
+            pass
+        try:
+            info = pygame.display.Info()
+            if info.current_w > 0 and info.current_h > 0:
+                return (int(info.current_w), int(info.current_h))
+        except Exception:
+            pass
+        return (self.SCREEN_W, self.SCREEN_H)
+
     def acquire_display(self):
         if self.active:
             return
@@ -715,12 +742,34 @@ class ScoreGUI:
         # master csak egy lehet) - ezert nehany ujraprobalkozast engedunk,
         # mielott feladnank, kulonben a video vegi atadasnal osszeomlik.
         fullscreen_flag = pygame.FULLSCREEN if os.environ.get("SDL_VIDEODRIVER") == "kmsdrm" else 0
+        # A kabinet Pi 4-en az SDL sajat textura-utja nem jut ki a kepre
+        # (a glClear igen, a texturazott rajzolas nem), ezert ott a vasznat
+        # nyers GLES2-vel kuldjuk ki - lasd gl_present.py. Egyben a kijelzo
+        # nativ felbontasara nagyit, kulonben a 640x480 egy kis folt lenne
+        # a bal felso sarokban.
+        try:
+            pygame.display.init()
+        except pygame.error:
+            pass
+        use_gl = GLPresenter is not None and pygame.display.get_driver().lower() == "kmsdrm"
         last_error = None
         for attempt in range(12):  # ~3 mp - ha addig sem megy, a hivo mpv hard resetet csinal
             try:
-                self.screen = pygame.display.set_mode(
-                    (self.SCREEN_W, self.SCREEN_H), fullscreen_flag
-                )
+                if use_gl:
+                    pygame.display.set_mode(
+                        self._native_display_size(),
+                        pygame.OPENGL | pygame.DOUBLEBUF | pygame.FULLSCREEN,
+                    )
+                    # A set_mode altal adott felszinre OPENGL modban nem
+                    # szabad rajzolni - sajat, offscreen vasznat hasznalunk.
+                    self._presenter = GLPresenter(
+                        (self.SCREEN_W, self.SCREEN_H), smooth=True
+                    )
+                    self.screen = pygame.Surface((self.SCREEN_W, self.SCREEN_H))
+                else:
+                    self.screen = pygame.display.set_mode(
+                        (self.SCREEN_W, self.SCREEN_H), fullscreen_flag
+                    )
                 break
             except pygame.error as e:
                 last_error = e
@@ -1629,6 +1678,8 @@ class ScoreGUI:
     def release_display(self):
         if not self.active:
             return
+        # A GL eroforrasok a context-tel egyutt szunnek meg; csak eldobjuk.
+        self._presenter = None
         pygame.display.quit()
         pygame.quit()
         self.active = False
@@ -2255,7 +2306,12 @@ class ScoreGUI:
         draw_fade_overlay() UTAN. A render_* fuggvenyek mar nem flip-elnek
         maguktol; ket flip/frame DRM/KMS kimeneten (Pi) latvanyos villogast
         okozott."""
-        if self.active:
+        if not self.active:
+            return
+        if self._presenter is not None:
+            # A nyers GL ut maga hivja a flip-et a kirajzolas utan.
+            self._presenter.present(self.screen)
+        else:
             pygame.display.flip()
 
     def render_loading(self, progress=0.0, status="LOADING"):
