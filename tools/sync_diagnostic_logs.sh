@@ -1,78 +1,150 @@
 #!/bin/sh
-# A szervizmenubol inditott szenzornaplokat (logs/diagnostics/sensor_log_*.csv)
-# attolja a home serverre Tailscale-en at.
+# A kabinet diagnosztikai naploit attolja a home serverre Tailscale-en at,
+# majd a SIKERESEN feltoltotteket archivalja.
 #
-# Miert igy:
-#   - A firmware 10 Hz-cel kuldi a telemetriat (SENSOR_LOG_INTERVAL_MS = 100),
-#     ami ~2.5 MB/ora nyers CSV. Tomoritve ennek a tizede, ezert gzipelunk
-#     feltoltes elott: a pincei kapcsolat a telefon mobilnetje.
-#   - Az EPPEN IRT fajlhoz nem nyulunk. Nincs ra megbizhato "le van-e zarva"
-#     jelzes, ezert korhatarral szurunk: amibe az elmult MIN_AGE_MIN percben
-#     meg irtak, azt kihagyjuk. Egy futo naplozas fajlja igy mindig friss
-#     marad es kimarad, egy megszakadt sessione viszont pár perc mulva
-#     bekerul - vagyis egy osszeomlas utan is megmarad a bizonyitek.
-#   - Az rsync idempotens: a timer nyugodtan ujrafuttathatja, es halott
-#     halozaton a ConnectTimeout miatt gyorsan elhasal retry helyett.
-#   - Helyben NEM torlunk. A kabinetet kemenyen szoktak aramtalanitani, es a
-#     .gz-k elhanyagolhatoak (~250 KB naplozott orankent) a 18 GB szabad
-#     helyhez kepest. A feltoltes igy sosem jelent adatvesztes-kockazatot.
+# Mit visz:
+#   session_*.zip      - teljes jatekmenet-naplo + receptkonyv egy csomagban
+#   sensor_log_*.csv.gz - a 10 Hz-es analog szenzornaplo
+#   session_*.csv.gz   - arva session CSV: olyan naplo, amit nem zartak le
+#                        rendesen (pl. aramtalanitas naplozas kozben). Ez
+#                        receptkonyv nelkul marad, de a nyers adat tobbet er
+#                        a semminel.
 #
-# Konfiguracio: /etc/default/cnc-logsync (lasd a cnc-logsync.service-t).
+# MIERT ARCHIVAL, ES NEM TOROL
+#   A feltoltes sikere nem jelenti, hogy az adat mar biztonsagban van: a cel
+#   gep is elromolhat. Az archivum helyben marad, amig a felhasznalo a menubol
+#   ki nem uriti - addig ket helyen van meg. Cserebe a feltoltesi lista mindig
+#   csak az ujdonsagokat tartalmazza, nem noveszt vegtelen farkat.
+#
+# MIERT --files-from
+#   A listazas es az archivalas kozott keletkezhet uj fajl. Ha a vegen
+#   vakon archivalnank mindent, egy epp akkor erkezett, FEL NEM TOLTOTT naplot
+#   is elraknank. Igy pontosan azt a listat toltjuk fel es archivaljuk, amit az
+#   elejen rogzitettunk.
+#
+# KILEPESI KODOK (a GUI ezekbol csinal magyar uzenetet)
+#    0  siker, vagy nem volt teendo
+#   10  nincs konfiguracio (CNC_LOG_DEST)
+#   20  a cel most nem erheto el (NEM hiba: a halozat hianyzik, majd ujra)
+#   30  SSH/azonositasi hiba - a cel el, de nem enged be
+#   31  rsync atviteli hiba
+#   32  nincs hely a celgepen
+#   40  a feltoltes sikerult, de az archivalas nem
+#   41  helyi I/O vagy jogosultsagi hiba
 
-set -eu
+set -u
 
 SRC="${CNC_LOG_DIR:-$HOME/CnC-Pinball-GUI-V3/logs/diagnostics}"
 DEST="${CNC_LOG_DEST:-}"
 KEY="${CNC_LOG_KEY:-$HOME/.ssh/id_ed25519_logsync}"
 MIN_AGE_MIN="${CNC_LOG_MIN_AGE_MIN:-2}"
+ARCHIVE="$SRC/archive"
 
 if [ -z "$DEST" ]; then
-  echo "HIBA: CNC_LOG_DEST nincs beallitva (pl. user@m-home-server:/srv/cnc-logs/)" >&2
-  exit 1
+  echo "HIBA: nincs beallitva a cel (CNC_LOG_DEST). Lasd /etc/default/cnc-logsync." >&2
+  exit 10
 fi
 
-# Meg sosem naplozott a gep: ez nem hiba, csak nincs dolgunk.
 if [ ! -d "$SRC" ]; then
-  echo "nincs naplo konyvtar ($SRC), nincs teendo"
+  echo "Nincs meg naplo konyvtar ($SRC) - nincs teendo."
   exit 0
 fi
 
-# 1. Lezart CSV-k tomoritese.
-BEFORE=$(find "$SRC" -maxdepth 1 -type f -name 'sensor_log_*.csv' -mmin "+$MIN_AGE_MIN" | wc -l)
-if [ "$BEFORE" -gt 0 ]; then
-  find "$SRC" -maxdepth 1 -type f -name 'sensor_log_*.csv' -mmin "+$MIN_AGE_MIN" \
-    -exec gzip -9 {} +
-  echo "tomoritve: $BEFORE fajl"
-fi
+# --- 1. Lezart CSV-k tomoritese -------------------------------------------
+# Az EPPEN IRT fajlhoz nem nyulunk. Nincs ra megbizhato "le van zarva" jelzes,
+# ezert korhatarral szurunk: amibe az elmult MIN_AGE_MIN percben irtak, az
+# kimarad. Egy futo naplozas fajlja igy mindig friss marad; egy megszakadte
+# par perc mulva bekerul.
+gzipped=0
+for pattern in 'sensor_log_*.csv' 'session_*.csv'; do
+  found=$(find "$SRC" -maxdepth 1 -type f -name "$pattern" -mmin "+$MIN_AGE_MIN" 2>/dev/null)
+  [ -z "$found" ] && continue
+  if ! find "$SRC" -maxdepth 1 -type f -name "$pattern" -mmin "+$MIN_AGE_MIN" -exec gzip -9 {} + 2>/dev/null; then
+    echo "HIBA: nem sikerult tomoriteni ($pattern). Tele a lemez, vagy jogosultsagi gond?" >&2
+    exit 41
+  fi
+  gzipped=$((gzipped + $(printf '%s\n' "$found" | wc -l)))
+done
+[ "$gzipped" -gt 0 ] && echo "Tomoritve: $gzipped fajl."
 
-PENDING=$(find "$SRC" -maxdepth 1 -type f -name 'sensor_log_*.csv.gz' | wc -l)
-if [ "$PENDING" -eq 0 ]; then
-  echo "nincs feltoltendo"
+# --- 2. Feltoltendo lista ---------------------------------------------------
+LIST=$(mktemp) || { echo "HIBA: nem tudok ideiglenes fajlt letrehozni." >&2; exit 41; }
+trap 'rm -f "$LIST"' EXIT INT TERM HUP
+( cd "$SRC" && find . -maxdepth 1 -type f \
+    \( -name 'session_*.zip' -o -name 'sensor_log_*.csv.gz' -o -name 'session_*.csv.gz' \) \
+    -printf '%P\n' 2>/dev/null | sort ) > "$LIST"
+
+COUNT=$(wc -l < "$LIST")
+if [ "$COUNT" -eq 0 ]; then
+  echo "Nincs feltoltendo naplo."
   exit 0
 fi
 
-# 2. Elerheto-e egyaltalan a cel?
-#
-# A pincei hotspot az ido nagy reszeben nincs bekapcsolva. Ha ilyenkor
-# egyszeruen hagynank elhasalni az rsync-et, a timer 10 percenkent "failed"
-# allapotba tenne a service-t, es egy VALODI hiba (rossz kulcs, tele lemez a
-# szerveren) elveszne a hamis riasztasok kozott. Ezert elobb megkerdezzuk a
-# Tailscale-t: ha a cel nincs fent, az nem hiba, csak varunk a kovetkezo
-# korig. Ha viszont elerheto es az rsync MEGIS elhasal, az valodi baj, es a
-# service joggal megy failed-be.
+# --- 3. El-e egyaltalan a cel? ---------------------------------------------
+# A pincei hotspot az ido nagy reszeben nincs bekapcsolva. Ha ilyenkor hagynank
+# elhasalni az rsync-et, a 10 perces timer gyakorlatilag allandoan "failed"
+# allapotban tartana a service-t, es egy VALODI hiba elveszne a zajban.
 DEST_HOST=${DEST%%:*}
 DEST_HOST=${DEST_HOST#*@}
 if command -v tailscale >/dev/null 2>&1; then
   if ! tailscale ping -c 1 --timeout 8s "$DEST_HOST" >/dev/null 2>&1; then
-    echo "a cel ($DEST_HOST) most nem erheto el a tailneten - $PENDING fajl var a kovetkezo korre"
-    exit 0
+    echo "A cel ($DEST_HOST) most nem erheto el. $COUNT naplo var a kovetkezo korre."
+    exit 20
   fi
 fi
 
-# 3. Feltoltes.
-echo "feltoltes: $PENDING .gz -> $DEST"
-rsync -a --timeout=60 \
+# --- 4. Feltoltes -----------------------------------------------------------
+echo "Feltoltes: $COUNT fajl -> $DEST"
+RSYNC_ERR=$(mktemp) || { echo "HIBA: nem tudok ideiglenes fajlt letrehozni." >&2; exit 41; }
+trap 'rm -f "$LIST" "$RSYNC_ERR"' EXIT INT TERM HUP
+
+rsync -a --timeout=120 --files-from="$LIST" \
   -e "ssh -i $KEY -o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new" \
-  --include='sensor_log_*.csv.gz' --exclude='*' \
-  "$SRC"/ "$DEST"
-echo "kesz"
+  "$SRC"/ "$DEST" 2>"$RSYNC_ERR"
+RC=$?
+
+if [ "$RC" -ne 0 ]; then
+  cat "$RSYNC_ERR" >&2
+  # A kilepesi kodot forditjuk le arra, amit a GUI meg tud mutatni.
+  if grep -qiE 'permission denied|publickey|authentication|host key' "$RSYNC_ERR"; then
+    echo "HIBA: a cel nem enged be (kulcs vagy gazdakulcs gond)." >&2
+    exit 30
+  fi
+  if grep -qiE 'no space left|disk quota|quota exceeded' "$RSYNC_ERR"; then
+    echo "HIBA: nincs szabad hely a celgepen." >&2
+    exit 32
+  fi
+  if [ "$RC" -eq 255 ] || [ "$RC" -eq 30 ] || [ "$RC" -eq 35 ]; then
+    echo "HIBA: megszakadt a kapcsolat feltoltes kozben." >&2
+    exit 31
+  fi
+  echo "HIBA: az rsync $RC kodadal elhasalt." >&2
+  exit 31
+fi
+
+# --- 5. Archivalas ----------------------------------------------------------
+# Csak az rsync 0-s kilepese utan, es pontosan a feltoltott listara. Az rsync
+# 0-s kodja azt jelenti, hogy MINDEN felsorolt fajl atment es ellenorzott.
+if ! mkdir -p "$ARCHIVE" 2>/dev/null; then
+  echo "HIBA: a feltoltes sikerult, de az archivum konyvtar nem hozhato letre." >&2
+  exit 40
+fi
+moved=0
+failed=0
+while IFS= read -r name; do
+  [ -z "$name" ] && continue
+  if mv -f "$SRC/$name" "$ARCHIVE/$name" 2>/dev/null; then
+    moved=$((moved + 1))
+  else
+    failed=$((failed + 1))
+    echo "FIGYELEM: nem sikerult archivalni: $name" >&2
+  fi
+done < "$LIST"
+
+echo "Feltoltve es archivalva: $moved fajl."
+if [ "$failed" -gt 0 ]; then
+  echo "HIBA: $failed fajl feltoltodott, de helyben nem sikerult archivalni." >&2
+  echo "A kovetkezo korben ujra felmennek - karuk nincs, csak folosleges forgalom." >&2
+  exit 40
+fi
+exit 0

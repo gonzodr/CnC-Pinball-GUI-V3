@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 
 import pygame
@@ -62,6 +63,9 @@ class ServiceMenuController:
         ("input_test", "Input / gomb teszt (feldolgozott esemenyek)"),
         ("serial_monitor", "Serial Monitor (nyers sorok)"),
         ("sensor_logging", "Szenzor naplozas: OFF"),
+        ("full_logging", "Teljes naplozas: OFF"),
+        ("log_upload", "Naplok feltoltese"),
+        ("log_archive_clear", "Archivalt naplok torlese"),
         ("light_test", "Light test (fenyeffektek)"),
         ("analog_test", "Analog bemenet-teszt (infra szenzorok)"),
     ]
@@ -105,6 +109,12 @@ class ServiceMenuController:
         self.shutdown_cursor = 0  # Default: cancel.
         self.cursor = 0
         self.status_message = ""
+
+        # Naplofeltoltes hatterszalon. A _upload_result-ot a szal irja, a
+        # tick() olvassa; egyetlen referencia-csere, ezert nem kell zar.
+        self._upload_thread = None
+        self._upload_result = None
+        self._archive_confirm_until = 0.0
 
         self._text_input_buffer = ""
         self._pending_delete_index = None
@@ -310,6 +320,12 @@ class ServiceMenuController:
             self._enter_analog_test()
         elif target == "sensor_logging":
             self._toggle_sensor_logging()
+        elif target == "full_logging":
+            self._toggle_full_logging()
+        elif target == "log_upload":
+            self._start_log_upload()
+        elif target == "log_archive_clear":
+            self._clear_log_archive()
         else:
             self.screen = target
             self.cursor = 0
@@ -327,12 +343,219 @@ class ServiceMenuController:
             self.serial_reader is not None
             and getattr(self.serial_reader, "sensor_logging_active", False)
         )
+        full_on = bool(
+            self.serial_reader is not None
+            and getattr(self.serial_reader, "full_logging_active", False)
+        )
+        archived = self._archive_count()
         result = []
         for target, label in self.DIAGNOSTIC_ITEMS:
             if target == "sensor_logging":
                 label = f"Szenzor naplozas: {'ON' if active else 'OFF'}"
+            elif target == "full_logging":
+                label = f"Teljes naplozas: {'ON' if full_on else 'OFF'}"
+            elif target == "log_upload":
+                if self._upload_thread is not None and self._upload_thread.is_alive():
+                    label = "Naplok feltoltese - FOLYAMATBAN..."
+                else:
+                    waiting = self._pending_upload_count()
+                    label = (f"Naplok feltoltese ({waiting} var)" if waiting
+                             else "Naplok feltoltese (nincs uj)")
+            elif target == "log_archive_clear":
+                label = (f"Archivalt naplok torlese ({archived} db)" if archived
+                         else "Archivalt naplok torlese (ures)")
             result.append((target, label))
         return result
+
+    # --- Teljes naplozas, feltoltes, archivum -------------------------
+    #
+    # A feltoltes kulso folyamat (tools/sync_diagnostic_logs.sh), ami halozat
+    # fuggvenyeben 15+ masodpercig is futhat. Ezert SZALON fut: a kabinetben a
+    # GUI megfagyasa ugy nezne ki, mintha lefagyott volna a gep. A tick()
+    # szedi be az eredmenyt.
+
+    # A szkript kilepesi kodjai magyarul. A kodokat a szkript feje dokumentalja.
+    UPLOAD_EXIT_MESSAGES = {
+        0:  "Feltoltes kesz",
+        10: "Nincs beallitva a feltoltesi cel (/etc/default/cnc-logsync)",
+        20: "A szerver most nem erheto el - a naplok megvannak, kesobb ujra",
+        30: "A szerver nem enged be (SSH kulcs vagy gazdakulcs gond)",
+        31: "Megszakadt a feltoltes - a naplok megmaradtak",
+        32: "Nincs szabad hely a szerveren",
+        40: "Feltoltve, de az archivalas nem sikerult",
+        41: "Helyi hiba (tele a lemez vagy jogosultsag)",
+    }
+    UPLOAD_TIMEOUT_SEC = 180.0
+    ARCHIVE_CONFIRM_SEC = 5.0
+
+    # Osztalyszintu alapertekek: a tesztek egy resze object.__new__()-val
+    # kerüli meg a konstruktort, es a menu akkor sem hasalhat el, ha valaki
+    # igy keszit peldanyt.
+    _upload_thread = None
+    _upload_result = None
+    _archive_confirm_until = 0.0
+
+    def _log_dir(self):
+        reader = self.serial_reader
+        if reader is not None and getattr(reader, "diagnostic_log_dir", None):
+            return reader.diagnostic_log_dir
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return os.path.join(root, "logs", "diagnostics")
+
+    def _archive_dir(self):
+        return os.path.join(self._log_dir(), "archive")
+
+    @staticmethod
+    def _count_files(directory, suffixes):
+        try:
+            return sum(1 for n in os.listdir(directory)
+                       if n.endswith(suffixes) and
+                       os.path.isfile(os.path.join(directory, n)))
+        except OSError:
+            return 0
+
+    def _archive_count(self):
+        return self._count_files(self._archive_dir(), (".zip", ".gz"))
+
+    def _pending_upload_count(self):
+        return self._count_files(self._log_dir(), (".zip", ".gz", ".csv"))
+
+    def _toggle_full_logging(self):
+        reader = self.serial_reader
+        if reader is None or not hasattr(reader, "start_full_logging"):
+            self.status_message = "A teljes naplozas nem elerheto"
+            return
+        if getattr(reader, "full_logging_active", False):
+            archive = reader.stop_full_logging()
+            error = getattr(reader, "session_log_last_error", "")
+            if archive is None:
+                self.status_message = "Naplozas leallt (nem keletkezett fajl)"
+            else:
+                shown = self._display_sensor_log_path(archive)
+                self.status_message = (f"Mentve: {shown}" if not error
+                                       else f"Mentve: {shown} (figyelem: {error})")
+            return
+        path = reader.start_full_logging()
+        if path is None:
+            reason = getattr(reader, "session_log_last_error", "") or "ismeretlen hiba"
+            self.status_message = f"Nem indult el: {reason}"
+            return
+        self.status_message = f"Teljes naplozas ON: {self._display_sensor_log_path(path)}"
+
+    def _upload_env(self):
+        """A systemd EnvironmentFile-t kezzel olvassuk be.
+
+        A szkriptet a systemd timer rendesen az /etc/default/cnc-logsync-gel
+        inditja, de a menubol mi hivjuk - ott nincs, aki betoltse. Ugyanazt a
+        fajlt olvassuk, hogy ne legyen ket kulon igazsag a cel cimerol.
+        """
+        env = dict(os.environ)
+        try:
+            with open("/etc/default/cnc-logsync", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    key, _, value = line.partition("=")
+                    env[key.strip()] = value.strip().strip('"').strip("'")
+        except OSError:
+            pass  # a szkript 10-es koddal fog panaszkodni, azt ki is irjuk
+        return env
+
+    def _start_log_upload(self):
+        if self._upload_thread is not None and self._upload_thread.is_alive():
+            self.status_message = "A feltoltes mar fut"
+            return
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        script = os.path.join(root, "tools", "sync_diagnostic_logs.sh")
+        if not os.path.isfile(script):
+            self.status_message = "Hianyzik a feltolto szkript (tools/sync_diagnostic_logs.sh)"
+            return
+        self._upload_result = None
+        self.status_message = "Feltoltes indul..."
+
+        def run():
+            try:
+                proc = subprocess.run(
+                    ["/bin/sh", script],          # /bin/sh-val hivjuk, igy a
+                    capture_output=True,          # hianyzo +x bit sem allit meg
+                    text=True,
+                    timeout=self.UPLOAD_TIMEOUT_SEC,
+                    env=self._upload_env(),
+                )
+                self._upload_result = (proc.returncode, proc.stdout, proc.stderr)
+            except subprocess.TimeoutExpired:
+                self._upload_result = (-1, "", "idotullepes")
+            except OSError as exc:
+                self._upload_result = (-2, "", str(exc))
+            except Exception as exc:              # sosem olhet meg szalat nemán
+                self._upload_result = (-3, "", str(exc))
+
+        self._upload_thread = threading.Thread(target=run, daemon=True)
+        self._upload_thread.start()
+
+    def _poll_log_upload(self):
+        result = self._upload_result
+        if result is None:
+            return
+        self._upload_result = None
+        code, out, err = result
+        if code == -1:
+            self.status_message = (f"A feltoltes {int(self.UPLOAD_TIMEOUT_SEC)} mp "
+                                   "utan sem fejezodott be - megszakitva")
+            return
+        if code == -2:
+            self.status_message = f"A feltolto szkript nem indithato: {err}"
+            return
+        if code == -3:
+            self.status_message = f"Varatlan hiba a feltoltesnel: {err}"
+            return
+        base = self.UPLOAD_EXIT_MESSAGES.get(code)
+        if base is None:
+            detail = (err or out).strip().splitlines()
+            self.status_message = (f"Ismeretlen hiba ({code})"
+                                   + (f": {detail[-1]}" if detail else ""))
+            return
+        if code == 0:
+            # A szkript utolso sora mondja meg, hany fajl ment at.
+            tail = [l for l in out.strip().splitlines() if l.strip()]
+            self.status_message = tail[-1] if tail else base
+        else:
+            self.status_message = base
+
+    def _clear_log_archive(self):
+        """Ket lepesben torol: a kabinetben konnyu veletlenul Entert nyomni."""
+        now = time.monotonic()
+        count = self._archive_count()
+        if count == 0:
+            self.status_message = "Az archivum ures"
+            self._archive_confirm_until = 0.0
+            return
+        if now > self._archive_confirm_until:
+            self._archive_confirm_until = now + self.ARCHIVE_CONFIRM_SEC
+            self.status_message = (f"{count} archivalt naplo torlese - "
+                                   "nyomd meg MEGEGYSZER a megerositeshez")
+            return
+        self._archive_confirm_until = 0.0
+        removed = 0
+        failed = 0
+        directory = self._archive_dir()
+        try:
+            names = os.listdir(directory)
+        except OSError as exc:
+            self.status_message = f"Az archivum nem olvashato: {exc}"
+            return
+        for name in names:
+            path = os.path.join(directory, name)
+            if not os.path.isfile(path):
+                continue
+            try:
+                os.remove(path)
+                removed += 1
+            except OSError:
+                failed += 1
+        self.status_message = (f"Torolve: {removed} naplo"
+                               + (f", {failed} nem torolheto" if failed else ""))
 
     @staticmethod
     def _display_sensor_log_path(path):
@@ -506,6 +729,7 @@ class ServiceMenuController:
 
     def tick(self, now=None):
         """Ujrakuldi az EEPROM-parancsot, amig nyugtazas vagy timeout nem jon."""
+        self._poll_log_upload()
         if self.screen != "analog_test" or not self.analog_save_pending:
             return
         self._service_analog_save(time.monotonic() if now is None else now)

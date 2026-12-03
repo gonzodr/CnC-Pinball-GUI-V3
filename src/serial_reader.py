@@ -6,6 +6,7 @@ import os
 import re
 import serial
 import threading
+from session_logger import SessionLogger
 import queue
 import time
 from datetime import datetime
@@ -82,6 +83,11 @@ class SerialReader:
         self.diagnostic_log_dir = diagnostic_log_dir or os.path.join(
             project_root, "logs", "diagnostics"
         )
+        # Teljes jatekmenet-naplo. A szerviz menu allitja be; amig None, a
+        # _feed_session_log() azonnal visszater, tehat kikapcsolva nulla a koltsege.
+        self.session_logger = None
+        self.session_log_last_error = ""
+        self._session_started_telemetry = False
         self._sensor_log_lock = threading.Lock()
         self._sensor_log_file = None
         self._sensor_log_writer = None
@@ -175,6 +181,7 @@ class SerialReader:
                         except Exception:
                             continue
                         self.raw_log.append((time.time(), line.strip()))
+                        self._feed_session_log("in", line.strip())
                         self._process_line(line)
             except (serial.SerialException, OSError) as e:
                 # Arduino kihuzva / reset / USB hiba - varunk es ujraprobalkozunk.
@@ -182,6 +189,7 @@ class SerialReader:
                 # ami korabban csendben megolte ezt a szalat.)
                 print(f"[serial] hiba: {e}, ujracsatlakozas 2s mulva")
                 self.raw_log.append((time.time(), f"[HIBA] {e}"))
+                self._feed_session_log("err", str(e))
                 self._stop_flag.wait(2)
             finally:
                 self._ser = None
@@ -203,6 +211,7 @@ class SerialReader:
             display_text = text.rstrip("\r\n")
             print(f"[serial] kuldve: {display_text}")
             self.raw_log.append((time.time(), f"[KULDVE] {display_text}"))
+            self._feed_session_log("out", display_text)
             return True
         except (serial.SerialException, OSError) as e:
             print(f"[serial] send_raw hiba: {e}")
@@ -515,3 +524,72 @@ class SerialReader:
         """A legutobbi nyers sorok masolata (legrégebbi elöl), a szerviz
         menu Serial Monitor kepernyojehez."""
         return list(self.raw_log)
+
+    # --- teljes jatekmenet-naplo --------------------------------------
+
+    def _feed_session_log(self, direction, text):
+        """A session naplo etetese a soros olvasoszalbol es a kuldesbol.
+
+        Sosem dobhat kivetelt: egy naplozasi hiba nem vihet el soros
+        forgalmat, pláne nem jatekot. A hiba a logger last_error mezojeben
+        latszik, azt a menu kiirja.
+        """
+        logger = self.session_logger
+        if logger is None:
+            return
+        try:
+            if direction == "in":
+                logger.log_serial_in(text)
+            elif direction == "out":
+                logger.log_serial_out(text)
+            else:
+                logger.log_serial_error(text)
+        except Exception:
+            pass
+
+    @property
+    def full_logging_active(self):
+        logger = self.session_logger
+        return logger is not None and logger.active
+
+    def start_full_logging(self, log_dir=None):
+        """Teljes naplozas inditasa. A naplofajl utjat adja vissza, vagy None-t.
+
+        Bekapcsolja a firmware el-vezerelt kapcsolonaplojat, es - ha a kulon
+        szenzornaplozas eppen nem fut - a 10 Hz-es analog telemetriat is, hogy
+        a naplo tenyleg mindent tartalmazzon. Amit mi kapcsoltunk be, azt
+        leallitaskor mi is kapcsoljuk ki; amit a felhasznalo, ahhoz nem nyulunk.
+        """
+        if self.full_logging_active:
+            return self.session_logger.path
+        logger = SessionLogger(log_dir or self.diagnostic_log_dir)
+        path = logger.start()
+        if path is None:
+            self.session_log_last_error = logger.last_error
+            return None
+        # Eloszor a logger alljon fel, csak utana kuldjunk: igy a firmware
+        # valasza (SWITCH_LOG,STARTED a kiindulo allapotokkal) mar a naploba
+        # kerul. Forditva a legfontosabb sor veszne el.
+        self.session_logger = logger
+        self._session_started_telemetry = not self.sensor_logging_active
+        self.send_line("SWITCH_LOG,START")
+        if self._session_started_telemetry:
+            self.send_line("SENSOR_LOG,START")
+        self.session_log_last_error = ""
+        return path
+
+    def stop_full_logging(self):
+        """Leallitja a naplozast es visszaadja a kesz zip utjat (vagy None-t)."""
+        logger = self.session_logger
+        if logger is None or not logger.active:
+            return None
+        self.send_line("SWITCH_LOG,STOP")
+        if getattr(self, "_session_started_telemetry", False):
+            self.send_line("SENSOR_LOG,STOP")
+        self._session_started_telemetry = False
+        # A kuldes utan zarunk, hogy a firmware STOPPED nyugtaja is beleferjen.
+        time.sleep(0.25)
+        self.session_logger = None
+        archive = logger.stop()
+        self.session_log_last_error = logger.last_error
+        return archive

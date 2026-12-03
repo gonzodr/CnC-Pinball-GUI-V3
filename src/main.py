@@ -17,6 +17,7 @@ import signal
 import subprocess
 import time
 import sys
+import pygame
 
 from serial_reader import SerialReader
 from state_machine import StateMachine, AppState
@@ -194,6 +195,22 @@ def main():
 
             # 3. Pygame esemenyek
             pygame_events = gui.poll_pygame_events()
+
+            # Billentyu-esemenyek a teljes naploba. Itt gyujtjuk be, MIELOTT
+            # az allapotgep szetosztana oket: lejjebb mar agankent mashova
+            # kerulnek (szerviz menu, minijatek, mock input), es konnyen
+            # kimaradna valamelyik ag. Naplozas nelkul a ciklus ki sem indul.
+            session_log = getattr(serial_reader, "session_logger", None)
+            if session_log is not None:
+                for pg_event in pygame_events:
+                    if pg_event.type in (pygame.KEYDOWN, pygame.KEYUP):
+                        try:
+                            key_name = pygame.key.name(pg_event.key)
+                        except Exception:
+                            key_name = str(getattr(pg_event, "key", "?"))
+                        session_log.log_key(key_name,
+                                            pg_event.type == pygame.KEYDOWN)
+
             if (gui.has_quit_event(pygame_events)
                     or gui.has_quit_key_event(pygame_events)):
                 running = False
