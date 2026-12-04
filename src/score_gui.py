@@ -3681,18 +3681,34 @@ class ScoreGUI:
                         f"{name:<14}{value_text}{thr_text}   {state}",
                         y + (i + 1) * line_h, i == controller.cursor,
                     )
+                # A szenzorok utani MENTES sor: a kabinet gombjaival ez az
+                # EGYETLEN ut az EEPROM-ba iras fele, mert az "S" csak
+                # billentyuzetrol erheto el.
+                save_row = controller.analog_save_row()
+                if save_row is not None:
+                    if controller.analog_save_pending:
+                        allapot = "mentes folyamatban..."
+                    elif controller.analog_dirty:
+                        allapot = "NINCS MENTVE - itt mentsd"
+                    else:
+                        allapot = "elmentve"
+                    self._draw_service_line(
+                        f"{'>> MENTES EEPROM-BA':<21}{allapot}",
+                        y + (save_row + 2) * line_h,
+                        save_row == controller.cursor,
+                    )
                 stale = time.time() - controller.analog_last_update
                 if controller.analog_last_update and stale > 2.0:
                     self._draw_service_line(
                         f"(nincs friss adat {stale:.0f} mp-e - a firmware leallt?)",
-                        y + (len(names) + 2) * line_h, False,
+                        y + (len(names) + 4) * line_h, False,
                     )
-            save_state = "NINCS MENTVE" if controller.analog_dirty else "elmentve"
-            if controller.analog_save_pending:
-                save_state = "mentes..."
+            # "ismetelve", nem "kitartva": a kabinet gombjai el-vezereltek,
+            # tehat a lenyomva tartas egyetlen esemenyt ad (lasd a
+            # ServiceMenuController.ANALOG_ACCEL_STEPS kommentjet).
             hint = (
-                "Bal/Jobb +-1  PgUp/Dn +-10  Enter: auto  "
-                f"S: MENTES [{save_state}]  Esc: vissza"
+                "Bal/Jobb: allit (ismetelve +-5/10)  Zold: kov.sor / MENTES  "
+                "Enter: auto  S: mentes  Esc: vissza"
             )
 
         elif controller.screen == "light_test":

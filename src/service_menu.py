@@ -35,6 +35,15 @@ LIGHT_EFFECTS_HEADER = os.path.expanduser("~/CnC_firmware4/effect_data.h")
 class ServiceMenuController:
     ANALOG_SAVE_RETRY_SEC = 0.35
     ANALOG_SAVE_TIMEOUT_SEC = 5.0
+    # A kuszob-leptetes gyorsitasa. A kabinet gombjai EL-vezereltek: egy
+    # leutes = egy soros esemeny, a felengedesrol semmi nem jon (lasd
+    # ServiceButtonPressed() a firmware-ben). Ezert a "tartsd lenyomva" nem
+    # megvalosithato a GUI-bol; amit fel lehet ismerni, az a surun ismetelt
+    # koppintas. Az ablak a firmware sajat debounce-a (bal 220 ms, jobb
+    # 140 ms) FELETT van, kulonben a leggyorsabb kopogtatas sem gyorsitana.
+    ANALOG_ACCEL_WINDOW_SEC = 0.45
+    # (hany koppintasig, mekkora leptekkel) - a None a "tovabb mindig" ag.
+    ANALOG_ACCEL_STEPS = ((3, 1), (6, 5), (None, 10))
 
     MAIN_ITEMS = [
         ("hiscore_edit", "F1 - Hiscore szerkesztes / torles"),
@@ -150,6 +159,9 @@ class ServiceMenuController:
         self.analog_save_deadline = 0.0
         self.analog_last_update = 0.0
         self.analog_streaming = False
+        self._analog_accel_dir = 0
+        self._analog_accel_count = 0
+        self._analog_accel_at = 0.0
 
     def reset(self):
         """Minden belepeskor (Ctrl+M) a fomenurol indulunk ujra."""
@@ -958,6 +970,7 @@ class ServiceMenuController:
         self.analog_save_deadline = 0.0
         self.analog_last_update = 0.0
         self.analog_streaming = False
+        self._reset_analog_accel()
         if self.serial_reader is None:
             self.status_message = "Nincs soros kapcsolat"
             return
@@ -1019,6 +1032,52 @@ class ServiceMenuController:
                 self.status_message = f"Firmware hiba: {reason}"
         elif kind == "ANALOG_STOPPED":
             self.analog_streaming = False
+
+    def _reset_analog_accel(self):
+        self._analog_accel_dir = 0
+        self._analog_accel_count = 0
+        self._analog_accel_at = 0.0
+
+    def _analog_accel_step(self, direction, now=None):
+        """A koppintas-sorozat hosszabol ad lepteket: 1 -> 5 -> 10.
+
+        Az elso nehany leutes szandekosan finom, hogy pontosan be lehessen
+        allni egy ertekre; csak a kitartott kopogtatas valt durvara.
+        Iranyvaltas vagy egy rovid szunet visszaallitja finomra, tehat a
+        tulfutas utan azonnal van mibol visszalepni.
+        """
+        now = time.monotonic() if now is None else now
+        if (direction != self._analog_accel_dir
+                or now - self._analog_accel_at > self.ANALOG_ACCEL_WINDOW_SEC):
+            self._analog_accel_count = 0
+        self._analog_accel_dir = direction
+        self._analog_accel_at = now
+        self._analog_accel_count += 1
+        for limit, step in self.ANALOG_ACCEL_STEPS:
+            if limit is None or self._analog_accel_count <= limit:
+                return step
+        return self.ANALOG_ACCEL_STEPS[-1][1]
+
+    def _step_analog_threshold(self, direction):
+        """Egy kabinet-leutes hatasa a kurzoron levo kuszobre.
+
+        Durva lepesnel a leptek racara igazodunk (87 -> 85 -> 80 -> ...).
+        Igy a kerek celertek - tipikusan epp az, amit a szerelo akar -
+        pontosan elerheto, es nem kell a vegen egyesevel visszahangolni.
+        """
+        step = self._analog_accel_step(direction)
+        idx = self.cursor
+        if not self.analog_thresholds or not 0 <= idx < len(self.analog_thresholds):
+            return
+        if step == 1:
+            self._adjust_analog_threshold(direction)
+            return
+        current = self.analog_thresholds[idx]
+        if direction < 0:
+            target = ((current - 1) // step) * step
+        else:
+            target = ((current + step) // step) * step
+        self._adjust_analog_threshold(target - current)
 
     def _adjust_analog_threshold(self, delta):
         if self.analog_save_pending:
@@ -1086,8 +1145,22 @@ class ServiceMenuController:
             if sent else "Varakozas a soros kapcsolatra..."
         )
 
+    def analog_save_row(self):
+        """A szenzorok utani MENTES sor indexe, vagy None, ha nincs adat.
+
+        A kabinetnek nincs tobb szabad gombja: bal/jobb a kuszobot allitja, a
+        zold a kovetkezo sorra lep, a piros kilep. Az "S" mentes igy csak
+        billentyuzetrol volt elerheto - vagyis a kabinet gombjaival be lehetett
+        allitani egy kuszobot, de elmenteni NEM, es a kovetkezo bootkor az
+        egesz munka elveszett. Ezert a lista utolso sora maga a mentes akcio;
+        ugyanazt a mintat hasznalja, mint a hiscore-tabla reset sora.
+        """
+        sensors = max(len(self.analog_names), len(self.analog_thresholds))
+        return sensors if sensors else None
+
     def _handle_analog_test(self, event):
-        count = max(len(self.analog_names), len(self.analog_thresholds))
+        save_row = self.analog_save_row()
+        count = 0 if save_row is None else save_row + 1
         if event.key == pygame.K_ESCAPE:
             self._leave_analog_test_if_needed()
             self._go_diagnostics()
@@ -1097,19 +1170,28 @@ class ServiceMenuController:
             return
         elif event.key == pygame.K_UP:
             self.cursor = (self.cursor - 1) % count
+            self._reset_analog_accel()
         elif event.key == pygame.K_DOWN:
             self.cursor = (self.cursor + 1) % count
+            self._reset_analog_accel()
         elif event.key == pygame.K_LEFT:
-            self._adjust_analog_threshold(-1)
+            if self.cursor != save_row:
+                self._step_analog_threshold(-1)
         elif event.key == pygame.K_RIGHT:
-            self._adjust_analog_threshold(1)
+            if self.cursor != save_row:
+                self._step_analog_threshold(1)
         elif event.key == pygame.K_PAGEDOWN:
+            self._reset_analog_accel()
             self._adjust_analog_threshold(-10)
         elif event.key == pygame.K_PAGEUP:
+            self._reset_analog_accel()
             self._adjust_analog_threshold(10)
         elif event.key == pygame.K_s:
             self._save_analog_thresholds()
         elif event.key == pygame.K_RETURN:
+            if self.cursor == save_row:
+                self._save_analog_thresholds()
+                return
             if getattr(event, "cabinet", False):
                 self.cursor = (self.cursor + 1) % count
                 return
