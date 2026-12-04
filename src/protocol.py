@@ -333,6 +333,16 @@ def parse_line(line: str) -> Optional[GameEvent]:
                 trailing_values,
             ))
 
+        elif cmd == "TROUGH_SAFETY":
+            if len(parts) == 2 and parts[1].upper() == "OK":
+                return GameEvent("TROUGH_SAFETY_OK")
+            if len(parts) == 6 and parts[1].upper() == "FAULT":
+                code, trusted, observed, feed = map(int, parts[2:])
+                if (1 <= code <= 255 and 0 <= trusted <= 5
+                        and 0 <= observed <= 5 and 0 <= feed <= 0xFFFF):
+                    return GameEvent("TROUGH_SAFETY_FAULT", (code, trusted, observed, feed))
+            return None
+
         elif cmd in ("SUMMARY_ACK", "SUMMARY_TIMEOUT"):
             # Firmware-statusz, nem video-trigger. Az ACK a kovetkezo golyo
             # kiadasi kapujanak feloldasat, a TIMEOUT a tartalek utat jelzi.

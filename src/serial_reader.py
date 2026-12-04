@@ -50,6 +50,8 @@ class SerialReader:
         "ballsave",
         "multiball",
         "drain_armed",
+        "trough_safety_latched",
+        "feed_baseline_pending",
     )
 
     def __init__(self, port: str, baudrate: int = 115200,

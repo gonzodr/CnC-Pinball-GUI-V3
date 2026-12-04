@@ -133,6 +133,16 @@ gombjai nem indítanak új játékot. A firmware-nek attract módban is újra
 vissza kell igazolnia az ismételt kilépést, a kilépési hang újrajátszása
 nélkül; ehhez a GUI-t és a firmware-t együtt kell frissíteni.
 
+### Golyókezelési biztonsági retesz
+
+Golyószám-eltérésnél az új firmware reteszeli az automatikus adagolást és
+a labdavéget. A GUI ilyenkor tartós `BALL SENSOR FAULT - SERVICE` jelzést
+mutat. A meglévő szervizmegszakítással, az öt golyó összegyűjtése és a
+stabil teljes-tár állapot ellenőrzése után, vagy ellenőrzött új játékkal
+lehet helyreállítani. A szervizmegszakítás lezárja az aktuális próbát.
+A hibajelzést csak a firmware `TROUGH_SAFETY,OK` válasza törli. A két új
+szenzornapló-oszlop: `trough_safety_latched` és `feed_baseline_pending`.
+
 ### UFO Feature Wheel
 
 A ket jointos UFO-sorsolas az Arduinon tortenik. A firmware

@@ -405,6 +405,11 @@ def main():
             # 5b. Folyamatban levo crossfade rarajzolasa, ha van (no-op, ha nincs)
             gui.draw_fade_overlay()
 
+            # A latched sensor fault must remain visible even over a Tilt
+            # loop/video that cannot end while the firmware refuses drain.
+            if getattr(state, "trough_safety_fault", None) is not None:
+                gui.render_trough_safety_fault(state)
+
             # 5c. Kozponti, EGYETLEN flip/frame (a render_* fuggvenyek mar nem flip-elnek)
             gui.flip_display()
             if state.state in (

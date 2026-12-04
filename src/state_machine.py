@@ -155,6 +155,7 @@ class StateMachine:
         }
         self.party_message = ""
         self.party_message_until = 0
+        self.trough_safety_fault = None
         # Az Arduino 5 Start utan kuldi. Csak a SCORE kepernyon jelenik meg,
         # es a firmware 8 mp-es kodablakaval egyutt automatikusan elmulik.
         self.service_mode_armed_until = 0.0
@@ -338,6 +339,14 @@ class StateMachine:
             self.name_entry_title = None
 
     def handle_event(self, event: GameEvent):
+        if event.kind == "TROUGH_SAFETY_FAULT":
+            if self.trough_safety_fault != event.args:
+                print(f"[trough] ball accounting paused: {event.args}")
+            self.trough_safety_fault = event.args
+            return
+        if event.kind == "TROUGH_SAFETY_OK":
+            self.trough_safety_fault = None
+            return
         # Exit/Exit1 is complete only when the firmware reports attract.
         # Until then its cabinet buttons still belong to name entry, so a
         # repeated Start must not open the GUI's next player selector.
