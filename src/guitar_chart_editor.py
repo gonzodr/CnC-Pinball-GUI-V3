@@ -32,6 +32,7 @@ import wave
 
 import pygame
 
+from gl_present import open_display
 import guitar_chart_analysis as analysis
 from guitar_chart_analysis import BeatGrid
 from guitar_chart_ui import (
@@ -1948,8 +1949,14 @@ class GuitarChartEditor:
             pygame.mixer.set_num_channels(16)
         flags = pygame.FULLSCREEN if fullscreen else 0
         self.fullscreen = fullscreen
-        self.screen = pygame.display.set_mode((WIDTH, HEIGHT), flags)
-        pygame.display.set_caption("Puff 'n' Riff - Guitar Chart Editor")
+        # A kabinet Pi 4-en a sima set_mode() texturazott utja nem jut ki a
+        # kepernyore (lasd gl_present.py), ezert a szerkeszto is a kozos
+        # kikuldon megy at - kulonben F10-re csak sotetseg van.
+        self.screen, self._present = open_display(
+            (WIDTH, HEIGHT),
+            caption="Puff 'n' Riff - Guitar Chart Editor",
+            fallback_flags=flags,
+        )
         pygame.mouse.set_visible(True)
         pygame.key.set_repeat(320, 45)
         self.clock = pygame.time.Clock()
@@ -3849,7 +3856,7 @@ class GuitarChartEditor:
                 session.draw(self.screen)
                 self.ui.text(self.screen, "PRÓBAJÁTÉK - Esc: vissza",
                              (WIDTH // 2, HEIGHT - 4), 15, ACCENT, "midbottom")
-                pygame.display.flip()
+                self._present()
                 if session.finished:
                     running = False
             result = session.result_dict()
@@ -3869,7 +3876,7 @@ class GuitarChartEditor:
         self.screen.fill(BG)
         self.ui.text(self.screen, message, (WIDTH // 2, HEIGHT // 2), 26, ACCENT,
                      "center")
-        pygame.display.flip()
+        self._present()
 
     # -- drop handling ---------------------------------------------------------------------------
     def handle_drop(self, path):
@@ -4942,7 +4949,7 @@ class GuitarChartEditor:
             self.draw_calibration()
         if self.dialog is not None:
             self.dialog.draw(self.ui, self.screen)
-        pygame.display.flip()
+        self._present()
 
     def run(self):
         while self.running:

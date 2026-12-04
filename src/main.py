@@ -66,6 +66,10 @@ def run_firmware_update(gui, serial_reader):
     finally:
         serial_reader.start()
         gui.acquire_display()
+        # A kulon program futasa alatt beerkezett leutesek a sorban maradnak.
+        # Kiuritjuk oket: kulonben a flash alatt lenyomott Enter itt, a menuben
+        # jon be ujra, es azonnal ujabb flasht indit. (2026-12-04)
+        pygame.event.clear()
     print("[main] firmware update vege, GUI folytatva.")
 
 
@@ -99,6 +103,8 @@ def run_light_editor(gui, serial_reader):
     finally:
         serial_reader.start()
         gui.acquire_display()
+        # Lasd run_firmware_update: a kozben beerkezett leutesek nem kellenek.
+        pygame.event.clear()
     print("[main] light editor vege, GUI folytatva.")
 
 
@@ -121,6 +127,8 @@ def run_guitar_chart_editor(gui, serial_reader):
     finally:
         serial_reader.start()
         gui.acquire_display()
+        # Lasd run_firmware_update: a kozben beerkezett leutesek nem kellenek.
+        pygame.event.clear()
     print("[main] guitar chart editor vege, GUI folytatva.")
 
 

@@ -156,3 +156,65 @@ class GLPresenter:
         )
         gl.glDrawArrays(U(_GL_TRIANGLE_STRIP), 0, 4)
         pygame.display.flip()
+
+
+def native_display_size(fallback):
+    """A kijelzo nativ meretet adja, vagy a megadott tartalekot."""
+    try:
+        meretek = pygame.display.get_desktop_sizes()
+        if meretek and meretek[0][0] > 0:
+            return meretek[0]
+    except Exception:
+        pass
+    try:
+        info = pygame.display.Info()
+        if info.current_w > 0 and info.current_h > 0:
+            return (info.current_w, info.current_h)
+    except Exception:
+        pass
+    return fallback
+
+
+def open_display(canvas_size, smooth=True, caption=None, fallback_flags=0):
+    """Vaszon + kikuldo fuggveny nyitasa, a gepnek megfelelo uton.
+
+    A kabinet Pi 4-en a sima set_mode() texturazott utja nem jut ki a
+    kepernyore (lasd a modul fejleceben), ezert ott OPENGL display nyilik
+    es a vasznat a GLPresenter kuldi ki. Barhol masutt - fejlesztoi gepen,
+    ablakos modban - a sima set_mode() marad.
+
+    Ezt a kulon processzben futo kepernyoknek (firmware update, gitar-chart
+    szerkeszto) is hasznalniuk KELL: sajat pygame-display-t nyitnak, tehat
+    a GUI megoldasa nem ovja oket, es a Pi 4-en vakon futnanak.
+
+    A fallback_flags csak a sima utra vonatkozik (pl. FULLSCREEN egy
+    fejlesztoi gepen); a GLES2 uton a display mindig teljes kepernyos.
+
+    Visszaad: (vaszon, kikuldo). A kikuldot kell hivni a sima
+    pygame.display.flip() helyett.
+    """
+    try:
+        pygame.display.init()
+    except pygame.error:
+        pass
+    if caption:
+        try:
+            pygame.display.set_caption(caption)
+        except pygame.error:
+            pass
+
+    if pygame.display.get_driver().lower() == "kmsdrm":
+        try:
+            pygame.display.set_mode(
+                native_display_size(canvas_size),
+                pygame.OPENGL | pygame.DOUBLEBUF | pygame.FULLSCREEN,
+            )
+            kikuldo = GLPresenter(canvas_size, smooth=smooth)
+            vaszon = pygame.Surface(canvas_size)
+            return vaszon, lambda: kikuldo.present(vaszon)
+        except Exception as exc:  # pragma: no cover - csak a kabineten fut
+            print("[gl_present] a GLES2 ut nem nyithato (%s), marad a sima "
+                  "set_mode()" % exc)
+
+    vaszon = pygame.display.set_mode(canvas_size, fallback_flags)
+    return vaszon, pygame.display.flip

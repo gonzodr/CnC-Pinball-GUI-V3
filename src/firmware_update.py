@@ -20,6 +20,7 @@ import threading
 import pygame
 
 import arduino_port
+from gl_present import open_display
 
 _has_x11_or_wayland = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 if sys.platform.startswith("linux") and not _has_x11_or_wayland:
@@ -121,14 +122,34 @@ class Worker:
     def _finish(self, success):
         self.success = success
         self.log("")
-        self.log("Kesz! Nyomj egy gombot a visszateres...", (255, 255, 255))
+        self.log("Kesz! Enter vagy Esc a visszatereshez.", (255, 255, 255))
         self.done = True
+
+
+# Amig ennyi masodperc el nem telt a befejezes ota, a leutesek nem leptetnek
+# ki. A kabinetben a jatekos a lassu lepesek alatt nyomkod: enelkul az utolso
+# leutes azonnal visszadobta a menube, ott pedig ugyanaz az Enter mar a
+# kovetkezo flasht inditotta el. (2026-12-04, elesben majdnem egy bricked
+# Arduino lett belole.)
+EXIT_GUARD_SEC = 1.5
+EXIT_KEYS = (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_ESCAPE, pygame.K_SPACE)
+
+
+def kilepteto_leutes(event, varakozas_ok):
+    """Csak a vedoido utan, es csak szandekos gombra lepunk ki."""
+    if getattr(event, "type", None) != pygame.KEYDOWN:
+        return False
+    if not varakozas_ok:
+        return False
+    return getattr(event, "key", None) in EXIT_KEYS
 
 
 def main():
     pygame.init()
-    screen = pygame.display.set_mode((SCREEN_W, SCREEN_H))
-    pygame.display.set_caption("Firmware Update")
+    # A kabinet Pi 4-en a sima set_mode() texturazott utja nem jut ki a
+    # kepernyore (lasd gl_present.py), ezert ez a kulon processz is a kozos
+    # kikuldot hasznalja - kulonben a flash vakon fut le.
+    screen, present = open_display((SCREEN_W, SCREEN_H), caption="Firmware Update")
     font = pygame.font.Font(None, 20)
     title_font = pygame.font.Font(None, 30)
     clock = pygame.time.Clock()
@@ -137,11 +158,19 @@ def main():
     threading.Thread(target=worker.run, daemon=True).start()
 
     running = True
+    kesz_ota = None
     while running:
+        if worker.done and kesz_ota is None:
+            kesz_ota = pygame.time.get_ticks()
+            pygame.event.clear(pygame.KEYDOWN)
+        varakozas_ok = (
+            kesz_ota is not None
+            and pygame.time.get_ticks() - kesz_ota >= EXIT_GUARD_SEC * 1000
+        )
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
-            elif event.type == pygame.KEYDOWN and worker.done:
+            elif kilepteto_leutes(event, varakozas_ok):
                 running = False
 
         screen.fill(BG_COLOR)
@@ -156,7 +185,7 @@ def main():
             surf = font.render(text[:76], True, color)
             screen.blit(surf, (20, 60 + i * line_h))
 
-        pygame.display.flip()
+        present()
         clock.tick(20)
 
     pygame.quit()
