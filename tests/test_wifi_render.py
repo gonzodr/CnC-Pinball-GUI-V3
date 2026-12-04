@@ -29,6 +29,13 @@ class BabuGUI(object):
     SCREEN_H = 480
     SERVICE_MENU_BG_COLOR = (10, 10, 14)
 
+    # A szovegbeviteli kerek az IGAZI ScoreGUI-metodusokkal rajzolodik:
+    # igy ez a teszt akkor is elhasal, ha a kerek rajzolasa hianyos
+    # attributumot ker - kulonben csak a kabinet gepen derulne ki.
+    TEXT_WHEEL_SPAN = ScoreGUI.TEXT_WHEEL_SPAN
+    _draw_text_wheel = ScoreGUI._draw_text_wheel
+    _draw_text_entry_screen = ScoreGUI._draw_text_entry_screen
+
     def __init__(self):
         self.active = True
         self.screen = pygame.Surface((self.SCREEN_W, self.SCREEN_H))
@@ -122,20 +129,29 @@ class WifiRenderTests(unittest.TestCase):
 
     def test_the_ssid_screen_shows_what_was_typed(self):
         vezerlo = menu()
-        vezerlo.screen = "wifi_add_ssid"
-        vezerlo.wifi_add_ssid = "Fingos 5"
+        vezerlo._begin_text_entry("wifi_add_ssid", text="Fingos 5")
         szoveg = "\n".join(str(s) for s, _y, _k in self.rajzol(vezerlo).sorok)
         self.assertIn("Fingos 5", szoveg)
 
     def test_the_password_is_masked_on_screen(self):
         vezerlo = menu()
-        vezerlo.screen = "wifi_add_psk"
         vezerlo.wifi_add_ssid = "Fingos 5"
-        vezerlo.wifi_add_psk = "titkos123"
+        vezerlo._begin_text_entry("wifi_add_psk", text="titkos123")
         szoveg = "\n".join(str(s) for s, _y, _k in self.rajzol(vezerlo).sorok)
         self.assertNotIn("titkos123", szoveg)
         self.assertIn("*" * 9, szoveg)
         self.assertIn("Fingos 5", szoveg)
+
+    def test_the_wheel_is_drawn_on_a_text_screen(self):
+        # Kerek nelkul a kepernyo a kabinetbol megint zsakutca lenne.
+        vezerlo = menu()
+        vezerlo._begin_text_entry("wifi_add_ssid")
+        gui = self.rajzol(vezerlo)
+        # A kerek nem a _draw_service_line-on megy at, ezert a felulet
+        # pixeleit nezzuk: a kijelolt token hattere ott van.
+        kiemelt = any(gui.screen.get_at((x, y))[:3] == (70, 70, 85)
+                      for x in range(0, 640, 4) for y in range(150, 440, 4))
+        self.assertTrue(kiemelt, "a kijelolt tokent nem rajzoltuk ki")
 
     def test_every_wifi_screen_has_its_own_title(self):
         import re

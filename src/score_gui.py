@@ -3411,6 +3411,45 @@ class ScoreGUI:
         surf = self.font_service_item.render(prefix + text, True, color)
         self.screen.blit(surf, (30, y))
 
+    # A szovegbeviteli kerek szelessege. Paratlan, hogy a kijelolt token
+    # pontosan kozepen alljon, es annyi, amennyi 640 px-en meg olvashato.
+    TEXT_WHEEL_SPAN = 11
+
+    def _draw_text_wheel(self, entry, y):
+        """A negy gombos szovegbevitel kereke: egy vizszintes szalag, a
+        kijelolt token kozepen kiemelve. A kerek koruljar, ezert a szalag
+        ket vege is korbefordul - igy latszik, mi jon a vegek utan."""
+        elemek = entry.visible(self.TEXT_WHEEL_SPAN)
+        if not elemek:
+            return
+        kozep_x = self.SCREEN_W // 2
+        lepes = 52
+        bal = kozep_x - (len(elemek) - 1) * lepes // 2
+        for i, (cimke, kijelolt) in enumerate(elemek):
+            szin = (255, 230, 90) if kijelolt else (150, 150, 165)
+            surf = self.font_service_item.render(cimke, True, szin)
+            rect = surf.get_rect(center=(bal + i * lepes, y))
+            if kijelolt:
+                pygame.draw.rect(self.screen, (70, 70, 85),
+                                 rect.inflate(16, 10), border_radius=4)
+                self.screen.blit(
+                    self.font_service_item.render(cimke, True, szin), rect)
+            else:
+                self.screen.blit(surf, rect)
+
+    def _draw_text_entry_screen(self, controller, cimke, y, line_h):
+        """A harom szoveges kepernyo (Thanks nev, WiFi SSID, jelszo) kozos
+        kinezete. Visszaadja a hint-sort."""
+        entry = controller.text_entry
+        self._draw_service_line(cimke, y, False)
+        self._draw_service_line(entry.display_text() + "_", y + line_h, True)
+        self._draw_service_line(
+            "%d / %d karakter" % (len(entry.text), entry.max_length),
+            y + line_h * 2, False)
+        self._draw_text_wheel(entry, y + line_h * 4 + 10)
+        return ("Bal/Jobb: kerek (ismetelve gyorsul)   Zold: a kijelolt "
+                "token   Piros: megse")
+
     def render_service_menu(self, controller):
         """Titkos szerviz menu (Ctrl+M) - egyszeru, sotet, sok-soros
         listakent renderelt kepernyo (nem Modak font, ez nem a jatek
@@ -3521,9 +3560,8 @@ class ScoreGUI:
             hint = "Fel/Le: navigalas   A: uj nev   Del: torles   Esc: vissza"
 
         elif controller.screen == "thanks_add_input":
-            self._draw_service_line("Uj nev:", y, False)
-            self._draw_service_line(controller._text_input_buffer + "_", y + line_h, True)
-            hint = "Enter: mentes   Esc: megse"
+            hint = self._draw_text_entry_screen(
+                controller, "Uj nev:", y, line_h)
 
         elif controller.screen == "input_test":
             now = time.time()
@@ -3776,21 +3814,15 @@ class ScoreGUI:
             hint = "Enter: ezt veszem fel   Esc: vissza"
 
         elif controller.screen == "wifi_add_ssid":
-            self._draw_service_line("A halozat neve (SSID):", y, False)
-            self._draw_service_line(controller.wifi_add_ssid + "_", y + line_h, True)
-            self._draw_service_line("Billentyuzetrol irhato. A listabol valasztva",
-                                    y + line_h * 3, False)
-            self._draw_service_line("ezt a lepest at is ugorhatod.", y + line_h * 4, False)
-            hint = "Enter: tovabb a jelszora   Esc: megse"
+            hint = self._draw_text_entry_screen(
+                controller, "A halozat neve (SSID):", y, line_h)
 
         elif controller.screen == "wifi_add_psk":
-            self._draw_service_line("Halozat: %s" % controller.wifi_add_ssid, y, False)
-            self._draw_service_line("Jelszo:", y + line_h * 2, False)
-            self._draw_service_line("*" * len(controller.wifi_add_psk) + "_",
-                                    y + line_h * 3, True)
-            self._draw_service_line("Ures jelszo = nyilt halozat. A WPA legalabb 8 karakter.",
-                                    y + line_h * 5, False)
-            hint = "Enter: halozat felvetele   Esc: vissza a nevhez"
+            hint = self._draw_text_entry_screen(
+                controller, "Jelszo - %s" % controller.wifi_add_ssid, y, line_h)
+            self._draw_service_line(
+                "Ures jelszo = nyilt halozat. A WPA legalabb 8 karakter.",
+                y + line_h * 3, False)
 
         if controller.status_message:
             status_surf = self.font_service_item.render(controller.status_message, True, (120, 220, 120))

@@ -16,12 +16,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import pygame
 
 from service_menu import ServiceMenuController
+from text_entry import TextEntryController
 
 
 class FakeEvent(object):
-    def __init__(self, key, unicode=""):
+    def __init__(self, key, unicode="", cabinet=False):
         self.key = key
         self.unicode = unicode
+        self.cabinet = cabinet
 
 
 class FakeWifi(object):
@@ -107,7 +109,34 @@ def menu(profiles=None, networks=None):
     vezerlo.wifi_add_ssid = ""
     vezerlo.wifi_add_psk = ""
     vezerlo._wifi_forget_confirm_until = 0.0
+    # A kerek rampajat a menu maga keszili el elso hasznalatkor.
+    vezerlo.text_entry = TextEntryController()
     return vezerlo
+
+
+def kerek_pozicio(vezerlo, karakter):
+    """A kerek indexe egy adott karakterre - a teszt ne a kerek belso
+    sorrendjere epuljen."""
+    for i, (fajta, ertek) in enumerate(vezerlo.text_entry.wheel):
+        if fajta == "char" and ertek == karakter:
+            return i
+    raise AssertionError("nincs ilyen karakter a kerekben: %r" % karakter)
+
+
+def kerek_token(vezerlo, fajta):
+    for i, (f, _ertek) in enumerate(vezerlo.text_entry.wheel):
+        if f == fajta:
+            return i
+    raise AssertionError("nincs ilyen token a kerekben: %r" % fajta)
+
+
+def gombbal_beir(vezerlo, szoveg):
+    """Szoveg beirasa CSAK a kabinet negy gombjaval (zold = kijelolt token)."""
+    for ch in szoveg:
+        vezerlo.text_entry.upper = not ch.islower()
+        vezerlo.text_entry.index = kerek_pozicio(vezerlo, ch.upper())
+        vezerlo.handle_pygame_events(
+            [FakeEvent(pygame.K_RETURN, cabinet=True)])
 
 
 def profil(nev, aktiv=False, prioritas=1, tartos=True, autoconnect=True):
@@ -312,32 +341,37 @@ class WifiAddTests(unittest.TestCase):
 
     def test_typing_builds_the_ssid_and_backspace_shortens_it(self):
         vezerlo = menu()
-        vezerlo.screen = "wifi_add_ssid"
+        vezerlo._begin_text_entry("wifi_add_ssid")
         for betu in "abc":
             vezerlo._handle_wifi_add_ssid(FakeEvent(pygame.K_a, betu))
         vezerlo._handle_wifi_add_ssid(FakeEvent(pygame.K_BACKSPACE))
+        # A szoveg a szerkesztoben all, es csak az Enterre kerul at.
+        self.assertEqual(vezerlo.text_entry.text, "ab")
+        vezerlo._handle_wifi_add_ssid(FakeEvent(pygame.K_RETURN))
         self.assertEqual(vezerlo.wifi_add_ssid, "ab")
 
     def test_non_printable_keys_do_not_enter_the_ssid(self):
         vezerlo = menu()
-        vezerlo.screen = "wifi_add_ssid"
+        vezerlo._begin_text_entry("wifi_add_ssid")
         vezerlo._handle_wifi_add_ssid(FakeEvent(pygame.K_F5, ""))
         vezerlo._handle_wifi_add_ssid(FakeEvent(pygame.K_TAB, "\t"))
-        self.assertEqual(vezerlo.wifi_add_ssid, "")
+        self.assertEqual(vezerlo.text_entry.text, "")
 
     def test_the_ssid_length_is_capped_at_32(self):
         vezerlo = menu()
-        vezerlo.screen = "wifi_add_ssid"
+        vezerlo._begin_text_entry("wifi_add_ssid")
         for _ in range(40):
             vezerlo._handle_wifi_add_ssid(FakeEvent(pygame.K_a, "a"))
-        self.assertEqual(len(vezerlo.wifi_add_ssid), 32)
+        self.assertEqual(len(vezerlo.text_entry.text), 32)
 
     def test_an_empty_ssid_is_refused(self):
         vezerlo = menu()
-        vezerlo.screen = "wifi_add_ssid"
+        vezerlo._begin_text_entry("wifi_add_ssid")
         vezerlo._handle_wifi_add_ssid(FakeEvent(pygame.K_RETURN))
         self.assertEqual(vezerlo.screen, "wifi_add_ssid")
         self.assertIn("SSID", vezerlo.status_message)
+        # Az elutasitas utan a szerkesztes folytathato kell legyen.
+        self.assertFalse(vezerlo.text_entry.done)
 
     def test_a_short_wpa_password_is_refused_before_nmcli_sees_it(self):
         vezerlo = menu()
@@ -365,9 +399,12 @@ class WifiAddTests(unittest.TestCase):
 
     def test_escape_from_the_password_screen_goes_back_to_the_ssid(self):
         vezerlo = menu()
-        vezerlo.screen = "wifi_add_psk"
+        vezerlo.wifi_add_ssid = "hotspot"
+        vezerlo._begin_text_entry("wifi_add_psk")
         vezerlo._handle_wifi_add_psk(FakeEvent(pygame.K_ESCAPE))
         self.assertEqual(vezerlo.screen, "wifi_add_ssid")
+        # A mar beirt nevet ne kelljen ujra beirni.
+        self.assertEqual(vezerlo.text_entry.text, "hotspot")
 
 
 if __name__ == "__main__":

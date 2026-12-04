@@ -25,6 +25,8 @@ import pygame
 
 import arduino_port
 from gui_update import GuiUpdateWorker
+from press_ramp import PressRamp
+from text_entry import TextEntryController
 from wifi_manager import WifiManager, WifiWorker
 
 # A firmware effekt-tablaja innen olvasva (id + nev) - a Pi-n itt van a
@@ -44,6 +46,10 @@ class ServiceMenuController:
     ANALOG_ACCEL_WINDOW_SEC = 0.45
     # (hany koppintasig, mekkora leptekkel) - a None a "tovabb mindig" ag.
     ANALOG_ACCEL_STEPS = ((3, 1), (6, 5), (None, 10))
+    # A szovegbeviteli kerek ugyanazt a gyorsitast kapja, csak kisebb
+    # legnagyobb lepessel: 59 token mellett a 10-es lepes atlone a kerek
+    # hatodan, ami mar nem kezelheto.
+    WHEEL_ACCEL_STEPS = ((3, 1), (None, 4))
 
     MAIN_ITEMS = [
         ("hiscore_edit", "F1 - Hiscore szerkesztes / torles"),
@@ -138,8 +144,12 @@ class ServiceMenuController:
         self.wifi_add_psk = ""
         self._wifi_forget_confirm_until = 0.0
 
-        self._text_input_buffer = ""
         self._pending_delete_index = None
+
+        # Szovegbevitel (Thanks nev, WiFi SSID/jelszo). Egyetlen peldany:
+        # egyszerre csak egy szoveget irunk, es igy a kepernyo valtasakor
+        # nem marad benne elozo allapot.
+        self.text_entry = TextEntryController()
 
         # Light test kepernyo: (id, nev) parok az effect_data.h-bol.
         self.light_effects = []
@@ -159,10 +169,6 @@ class ServiceMenuController:
         self.analog_save_deadline = 0.0
         self.analog_last_update = 0.0
         self.analog_streaming = False
-        self._analog_accel_dir = 0
-        self._analog_accel_count = 0
-        self._analog_accel_at = 0.0
-
     def reset(self):
         """Minden belepeskor (Ctrl+M) a fomenurol indulunk ujra."""
         self._leave_analog_test_if_needed()
@@ -178,7 +184,6 @@ class ServiceMenuController:
         self.shutdown_cursor = 0
         self.cursor = 0
         self.status_message = ""
-        self._text_input_buffer = ""
         self._pending_delete_index = None
 
     def _go_main(self):
@@ -252,6 +257,21 @@ class ServiceMenuController:
             if handler:
                 handler(event)
 
+    # Azok a kepernyok, ahol a flipperek BAL/JOBB-ot jelentenek - ertek
+    # allitasat vagy kerek forgatasat -, nem fel/le navigaciot. Minden ilyen
+    # uj kepernyot ide kell felvenni; a szovegbeviteli kepernyok maguktol
+    # bekerulnek, mert azokat a TEXT_ENTRY_SCREENS mar felsorolja. Korabban
+    # ez a halmaz a bemenet-fordito metodus belsejeben volt, ahol konnyu volt
+    # elfelejteni - es a kifelejtett kepernyo csendben fel/le-t kapott.
+    VALUE_SCREENS = frozenset((
+        "particle_editor", "minigame_difficulty", "analog_test", "light_test",
+    ))
+
+    @classmethod
+    def uses_horizontal_input(cls, screen):
+        """Igaz, ha ezen a kepernyon a flipper bal/jobb, nem fel/le."""
+        return screen in cls.VALUE_SCREENS or screen in cls.TEXT_ENTRY_SCREENS
+
     def handle_cabinet_input(self, command):
         """A negy fizikai cabinet-gombot a mar letezo menuvezerlesre forditja.
 
@@ -259,13 +279,11 @@ class ServiceMenuController:
         bal/jobb ertekmodositas kell; ott a zold gomb leptet a kovetkezo sorra.
         Zold Shoot = Enter/OK, piros Start = Esc/vissza.
         """
-        horizontal_screens = {
-            "particle_editor", "minigame_difficulty", "analog_test", "light_test",
-        }
+        vizszintes = self.uses_horizontal_input(self.screen)
         if command == "SERVICE_LEFT":
-            key = pygame.K_LEFT if self.screen in horizontal_screens else pygame.K_UP
+            key = pygame.K_LEFT if vizszintes else pygame.K_UP
         elif command == "SERVICE_RIGHT":
-            key = pygame.K_RIGHT if self.screen in horizontal_screens else pygame.K_DOWN
+            key = pygame.K_RIGHT if vizszintes else pygame.K_DOWN
         elif command == "SERVICE_CONFIRM":
             key = pygame.K_ESCAPE
         elif command == "SERVICE_BACK":
@@ -484,7 +502,7 @@ class ServiceMenuController:
             elif adat == "add":
                 self.wifi_add_ssid = ""
                 self.wifi_add_psk = ""
-                self.screen = "wifi_add_ssid"
+                self._begin_text_entry("wifi_add_ssid")
             elif adat == "refresh":
                 self._wifi_refresh()
             return
@@ -558,36 +576,11 @@ class ServiceMenuController:
             halozat = self.wifi_networks[min(self.cursor, len(self.wifi_networks) - 1)]
             self.wifi_add_ssid = halozat.get("ssid", "")
             self.wifi_add_psk = ""
-            self.screen = "wifi_add_psk"
-            self.cursor = 0
+            self._begin_text_entry("wifi_add_psk")
 
-    def _handle_wifi_add_ssid(self, event):
-        if event.key == pygame.K_ESCAPE:
-            self.screen = "wifi"
-            self.cursor = 0
-        elif event.key == pygame.K_RETURN:
-            if self.wifi_add_ssid.strip():
-                self.screen = "wifi_add_psk"
-            else:
-                self.status_message = "Az SSID nem lehet ures."
-        elif event.key == pygame.K_BACKSPACE:
-            self.wifi_add_ssid = self.wifi_add_ssid[:-1]
-        else:
-            betu = getattr(event, "unicode", "")
-            if betu and betu.isprintable() and len(self.wifi_add_ssid) < 32:
-                self.wifi_add_ssid += betu
-
-    def _handle_wifi_add_psk(self, event):
-        if event.key == pygame.K_ESCAPE:
-            self.screen = "wifi_add_ssid"
-        elif event.key == pygame.K_RETURN:
-            self._wifi_add_network()
-        elif event.key == pygame.K_BACKSPACE:
-            self.wifi_add_psk = self.wifi_add_psk[:-1]
-        else:
-            betu = getattr(event, "unicode", "")
-            if betu and betu.isprintable() and len(self.wifi_add_psk) < 63:
-                self.wifi_add_psk += betu
+    # A ket szoveges WiFi kepernyo kezelese a kozos _handle_text_entry-ben
+    # van (lasd lentebb) - innen csak az inditasa es az eredmeny atvetele
+    # tortenik.
 
     def _wifi_add_network(self):
         ssid = self.wifi_add_ssid.strip()
@@ -686,6 +679,9 @@ class ServiceMenuController:
     wifi_add_ssid = ""
     wifi_add_psk = ""
     _wifi_forget_confirm_until = 0.0
+    # A szovegbeviteli kerek: a rampakkal ellentetben ez allapotmentes
+    # inditasig, ezert osztalyszinten is adhato alapertek.
+    text_entry = None
     _file_count_cache_at = 0.0
 
     # A menu minden kepkockan ujrarajzolodik, es a cimkekben benne van a
@@ -1033,10 +1029,28 @@ class ServiceMenuController:
         elif kind == "ANALOG_STOPPED":
             self.analog_streaming = False
 
+    def _ramp(self, nev, lepesek):
+        """A gyorsitas-szamolo peldanya, elso hasznalatkor letrehozva.
+
+        Szandekosan kesleltetve: a menutesztek egy resze object.__new__-val
+        keruli meg a konstruktort (lasd az osztalyszintu alapertekeket
+        fentebb), es egy belso atszervezes ne kenyszeritse at mindet.
+        Osztalyszintu peldany nem jo, mert azt minden menu megosztana.
+        """
+        rampa = self.__dict__.get(nev)
+        if rampa is None:
+            rampa = PressRamp(lepesek, self.ANALOG_ACCEL_WINDOW_SEC)
+            setattr(self, nev, rampa)
+        return rampa
+
+    def _analog_ramp_obj(self):
+        return self._ramp("_analog_ramp", self.ANALOG_ACCEL_STEPS)
+
+    def _wheel_ramp_obj(self):
+        return self._ramp("_wheel_ramp", self.WHEEL_ACCEL_STEPS)
+
     def _reset_analog_accel(self):
-        self._analog_accel_dir = 0
-        self._analog_accel_count = 0
-        self._analog_accel_at = 0.0
+        self._analog_ramp_obj().reset()
 
     def _analog_accel_step(self, direction, now=None):
         """A koppintas-sorozat hosszabol ad lepteket: 1 -> 5 -> 10.
@@ -1044,19 +1058,12 @@ class ServiceMenuController:
         Az elso nehany leutes szandekosan finom, hogy pontosan be lehessen
         allni egy ertekre; csak a kitartott kopogtatas valt durvara.
         Iranyvaltas vagy egy rovid szunet visszaallitja finomra, tehat a
-        tulfutas utan azonnal van mibol visszalepni.
+        tulfutas utan azonnal van mibol visszalepni. A szamolas a kozos
+        PressRamp-ban van (ugyanazt hasznalja a szovegbeviteli kerek is);
+        az orat szandekosan innen adjuk at, nem ott kerdezzuk le.
         """
         now = time.monotonic() if now is None else now
-        if (direction != self._analog_accel_dir
-                or now - self._analog_accel_at > self.ANALOG_ACCEL_WINDOW_SEC):
-            self._analog_accel_count = 0
-        self._analog_accel_dir = direction
-        self._analog_accel_at = now
-        self._analog_accel_count += 1
-        for limit, step in self.ANALOG_ACCEL_STEPS:
-            if limit is None or self._analog_accel_count <= limit:
-                return step
-        return self.ANALOG_ACCEL_STEPS[-1][1]
+        return self._analog_ramp_obj().step(direction, now)
 
     def _step_analog_threshold(self, direction):
         """Egy kabinet-leutes hatasa a kurzoron levo kuszobre.
@@ -1239,8 +1246,7 @@ class ServiceMenuController:
         elif event.key == pygame.K_DOWN and count:
             self.cursor = (self.cursor + 1) % count
         elif event.key == pygame.K_a:
-            self._text_input_buffer = ""
-            self.screen = "thanks_add_input"
+            self._begin_text_entry("thanks_add_input")
         elif event.key == pygame.K_DELETE and count:
             self.thanks_manager.remove_at(self.cursor)
             self.status_message = "Torolve!"
@@ -1248,20 +1254,111 @@ class ServiceMenuController:
         elif event.key == pygame.K_ESCAPE:
             self._go_main()
 
-    def _handle_thanks_add_input(self, event):
+    # --- Szovegbevitel: Thanks nev, WiFi SSID, WiFi jelszo -------------
+    #
+    # Mind a harom ugyanezt az utat hasznalja. Korabban csak az
+    # event.unicode-bol gyujtott buffer volt, vagyis a kabinetbol
+    # (negy gomb, unicode nelkul) EGYIKET SEM lehetett kitolteni. A
+    # text_entry.py kereke adja a gombos utat; a billentyuzetes gepeles
+    # valtozatlanul megmarad, mert szerelokozben az gyorsabb.
+
+    # kepernyo: (max hossz, legyenek-e jelek a kerekben, legrovidebb, csillagozva)
+    TEXT_ENTRY_SCREENS = {
+        "thanks_add_input": (24, False, 0, False),
+        # Az SSID also hatarat szandekosan nem a kerek nezi: a
+        # _commit_text_entry beszedesebb hibat ad ("Az SSID nem lehet ures").
+        "wifi_add_ssid": (32, True, 0, False),
+        "wifi_add_psk": (63, True, 0, True),
+    }
+
+    def _begin_text_entry(self, screen, text=""):
+        hossz, jelek, minimum, maszk = self.TEXT_ENTRY_SCREENS[screen]
+        self.text_entry.reset(text=text, max_length=hossz, symbols=jelek,
+                              min_length=minimum, masked=maszk)
+        self._wheel_ramp_obj().reset()
+        self.screen = screen
+        self.cursor = 0
+
+    def _handle_text_entry(self, event):
+        """Kabinet-gombok ES billentyuzet egy helyen.
+
+        Kabinetbol: bal/jobb forgatja a kereket, a zold gomb a kijelolt
+        tokent hajtja vegre (betu, DEL, KESZ...). Billentyuzeten az Enter
+        kozvetlenul a KESZ, kulonben a gepeles megallna a kerek allasan.
+        """
+        if event.key == pygame.K_ESCAPE:
+            self._cancel_text_entry()
+            return
+        if event.key in (pygame.K_LEFT, pygame.K_RIGHT):
+            irany = -1 if event.key == pygame.K_LEFT else 1
+            lepes = self._wheel_ramp_obj().step(irany, time.monotonic())
+            self.text_entry.move(irany * lepes)
+            return
+        self._wheel_ramp_obj().reset()
         if event.key == pygame.K_RETURN:
-            if self._text_input_buffer.strip():
-                self.thanks_manager.add(self._text_input_buffer)
+            if getattr(event, "cabinet", False):
+                eredmeny = self.text_entry.activate()
+            else:
+                eredmeny = self.text_entry.finish()
+            if eredmeny == "ok":
+                if not self._commit_text_entry():
+                    self.text_entry.reopen()
+            elif self.text_entry.message:
+                self.status_message = self.text_entry.message
+            return
+        if event.key == pygame.K_BACKSPACE:
+            self.text_entry.backspace()
+            return
+        betu = getattr(event, "unicode", "")
+        if betu and betu.isprintable():
+            if not self.text_entry.type_char(betu):
+                self.status_message = self.text_entry.message
+
+    _handle_thanks_add_input = _handle_text_entry
+    _handle_wifi_add_ssid = _handle_text_entry
+    _handle_wifi_add_psk = _handle_text_entry
+
+    def _cancel_text_entry(self):
+        """Piros gomb: egy szintet vissza (nem a fomenube)."""
+        vissza = {
+            "thanks_add_input": "thanks_edit",
+            "wifi_add_ssid": "wifi",
+            # A jelszorol a nevre lepunk vissza, hogy az elirt SSID
+            # javithato legyen ujrakezdes nelkul.
+            "wifi_add_psk": "wifi_add_ssid",
+        }
+        cel = vissza.get(self.screen, "main")
+        if cel == "wifi_add_ssid":
+            self._begin_text_entry("wifi_add_ssid", text=self.wifi_add_ssid)
+            return
+        self.screen = cel
+        self.cursor = 0
+
+    def _commit_text_entry(self):
+        """A kesz szoveg atvetele. False = a szoveg nem jo, maradunk itt."""
+        szoveg = self.text_entry.text
+        if self.screen == "thanks_add_input":
+            if szoveg.strip():
+                self.thanks_manager.add(szoveg.strip())
                 self.status_message = "Hozzaadva!"
-            self._text_input_buffer = ""
             self.screen = "thanks_edit"
-        elif event.key == pygame.K_ESCAPE:
-            self._text_input_buffer = ""
-            self.screen = "thanks_edit"
-        elif event.key == pygame.K_BACKSPACE:
-            self._text_input_buffer = self._text_input_buffer[:-1]
-        elif event.unicode and event.unicode.isprintable() and len(self._text_input_buffer) < 24:
-            self._text_input_buffer += event.unicode
+            self.cursor = 0
+            return True
+        if self.screen == "wifi_add_ssid":
+            if not szoveg.strip():
+                self.status_message = "Az SSID nem lehet ures."
+                return False
+            self.wifi_add_ssid = szoveg.strip()
+            self._begin_text_entry("wifi_add_psk")
+            return True
+        if self.screen == "wifi_add_psk":
+            self.wifi_add_psk = szoveg
+            elozo = self.screen
+            self._wifi_add_network()
+            # A _wifi_add_network hibas jelszonal nem valt kepernyot;
+            # ilyenkor a szerkesztes folytathato marad.
+            return self.screen != elozo
+        return True
 
     def _handle_input_test(self, event):
         if event.key == pygame.K_ESCAPE:
