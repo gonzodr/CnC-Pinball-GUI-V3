@@ -155,6 +155,12 @@ class ServiceMenuController:
         self.confirm_back_cursor = 0
         self.confirm_cursor = 0
 
+        # Mikor nyultak hozza utoljara, es mivel. Az elobbibol lesz a
+        # magatol-kilepes, az utobbibol a legenda nyelve (gomb vagy
+        # billentyu).
+        self.last_input_at = 0.0
+        self.last_input_was_cabinet = True
+
         # A menu hangjai a Pi sajat kimeneten (lasd service_sound.py).
         # Hiba eseten nemara valt, a menut nem allitja meg.
         self.sounds = ServiceSounds()
@@ -198,11 +204,144 @@ class ServiceMenuController:
         self.cursor = 0
         self.status_message = ""
         self._pending_delete_index = None
+        self.last_input_at = time.monotonic()
         self._play("open")
 
     def _go_main(self):
         self.screen = "main"
         self.cursor = 0
+
+    # --- gomb-legenda -------------------------------------------------
+    #
+    # Az also sav korabban minden kepernyon ugyanazt irta ki, es a
+    # billentyuzet szavaival ("ESC / VISSZA", "ENTER / OK"). A gep elott
+    # allva nincs Esc es nincs Enter; ami van, az ket flipper, egy zold es
+    # egy piros gomb. Ezert a legenda mostantol azt nevezi meg, amit az a
+    # gomb EZEN a kepernyon tesz - es ahol nem tesz semmit, ott elhalvanyul.
+
+    # (piros, zold, flipper). None = itt nincs funkcioja.
+    BUTTON_LEGEND = {
+        "main":                ("KILEPES", "KIVALASZT", "SOR"),
+        "diagnostics":         ("VISSZA", "KIVALASZT", "SOR"),
+        "updates":             ("VISSZA", "INDITAS", "SOR"),
+        "gui_update":          ("VISSZA", "FRISSITES", None),
+        "version_info":        ("VISSZA", None, None),
+        "input_test":          ("VISSZA", None, None),
+        "serial_monitor":      ("VISSZA", None, None),
+        "hiscore_edit":        ("VISSZA", "TORLES", "SOR"),
+        "thanks_edit":         ("VISSZA", "TORLES", "SOR"),
+        "confirm":             ("MEGSE", "MEGEROSIT", "VALASZT"),
+        "shutdown_confirm":    ("MEGSE", "MEGEROSIT", "VALASZT"),
+        "particle_editor":     ("VISSZA", "KOV. SOR", "ERTEK"),
+        "minigame_difficulty": ("VISSZA", "KOV. SOR", "ERTEK"),
+        "analog_test":         ("VISSZA", "KOV. SOR", "ALLIT"),
+        "light_test":          ("STOP + VISSZA", None, "EFFEKT"),
+        "wifi":                ("VISSZA", "MUVELETEK", "SOR"),
+        "wifi_profile":        ("VISSZA", "VEGREHAJTAS", "SOR"),
+        "wifi_scan":           ("VISSZA", "EZT VESZEM FEL", "SOR"),
+        "thanks_add_input":    ("MEGSE", None, "KEREK"),
+        "wifi_add_ssid":       ("MEGSE", None, "KEREK"),
+        "wifi_add_psk":        ("MEGSE", None, "KEREK"),
+    }
+
+    def button_legend(self):
+        """(piros, zold, flipper) felirat a JELENLEGI allapothoz.
+
+        Nem eleg kepernyonkent allandonak lennie: az akcio-sorokon a zold
+        gomb mast tesz, mint a tobbi soron, es a szovegbeviteli kereken
+        eppen azt, ami a kereken all.
+        """
+        piros, zold, flipper = self.BUTTON_LEGEND.get(
+            self.screen, ("VISSZA", "OK", "SOR"))
+        if self.screen in self.TEXT_ENTRY_SCREENS:
+            if self.text_entry is not None:
+                # A kereken allo token neve - igy nem kell a kerekre is
+                # figyelni, hogy tudd, mit csinal a zold gomb.
+                zold = self.text_entry.label_at(self.text_entry.index)
+            return (piros, zold, flipper)
+        muvelet_sor = self._action_row_label()
+        if muvelet_sor is not None:
+            # Az akcio-soron a bal/jobb szandekosan nem allit erteket.
+            return (piros, muvelet_sor, None)
+        if self.screen == "gui_update":
+            munkas = self.gui_update_worker
+            if munkas is None:
+                zold = "FRISSITES"
+            elif munkas.done and munkas.success:
+                zold = "GUI UJRAINDITAS"
+            else:
+                zold = None
+        return (piros, zold, flipper)
+
+    def _action_row_label(self):
+        """Ha a kurzor egy muvelet-soron all, annak a neve - kulonben None."""
+        if self.screen == "analog_test":
+            mentes = self.analog_save_row()
+            if mentes is not None and self.cursor == mentes:
+                return "MENTES"
+        elif self.screen == "particle_editor":
+            if (self.particle_settings is not None
+                    and self.cursor == self.particle_reset_row()):
+                return "ALAPERTELMEZES"
+        elif self.screen == "minigame_difficulty":
+            if (self.minigame_settings is not None
+                    and self.cursor == len(self.minigame_settings.GAMES)):
+                return "MINDET NORMAL"
+        elif self.screen == "thanks_edit":
+            if self.cursor == self.thanks_rows() - 1:
+                return "UJ NEV"
+        elif self.screen == "hiscore_edit":
+            if self.cursor == len(self.score_manager.scores):
+                return "TELJES TABLA TORLESE"
+        return None
+
+    # --- magatol visszateres az attract-loopba -------------------------
+    #
+    # Eddig nem volt: ha a menuben hagytad a gepet, ott is maradt orokre -
+    # a flipper nem jatszhato, es a nyito kepernyo helyett egy szerviz
+    # lista all rajta. Negy perc tetlenseg utan visszater, az utolso husz
+    # masodpercben visszaszamlalassal, hogy ne varatlanul tunjon el.
+    #
+    # Amig valami FUT vagy nincs elmentve, nem lep ki: az ora olyankor
+    # ujraindul, kulonben a munka vegen azonnal kiugrana.
+
+    IDLE_EXIT_SEC = 240.0
+    IDLE_WARN_SEC = 20.0
+
+    def idle_hold_reason(self):
+        """Miert nem lephet ki magatol. Ures string = kilephet."""
+        munkas = self.gui_update_worker
+        if munkas is not None and not munkas.done:
+            return "GUI frissites fut"
+        if self.wifi_busy_label:
+            return self.wifi_busy_label
+        if self._upload_thread is not None and self._upload_thread.is_alive():
+            return "naplo-feltoltes fut"
+        if self.analog_dirty or self.analog_save_pending:
+            return "nem mentett kuszob"
+        if (self.screen in self.TEXT_ENTRY_SCREENS
+                and self.text_entry is not None and self.text_entry.text):
+            return "feleben levo szoveg"
+        return ""
+
+    def idle_seconds_left(self, now=None):
+        """Hany masodperc a magatol-kilepesig, ha mar ki kell irni.
+        None = nincs mit kiirni."""
+        if not self.last_input_at or self.idle_hold_reason():
+            return None
+        now = time.monotonic() if now is None else now
+        hatra = self.IDLE_EXIT_SEC - (now - self.last_input_at)
+        return hatra if hatra <= self.IDLE_WARN_SEC else None
+
+    def _service_idle_exit(self, now):
+        if not self.last_input_at or self.should_exit:
+            return
+        if self.idle_hold_reason():
+            self.last_input_at = now
+            return
+        if now - self.last_input_at >= self.IDLE_EXIT_SEC:
+            self._release_sound_device()
+            self.should_exit = True
 
     # --- hangok -------------------------------------------------------
     #
@@ -336,6 +475,9 @@ class ServiceMenuController:
                 self.handle_fkey(event.key)
                 self._play_navigation(elotte, self._sound_state())
                 continue
+            self.last_input_at = time.monotonic()
+            self.last_input_was_cabinet = bool(
+                getattr(event, "cabinet", False))
             handler = getattr(self, f"_handle_{self.screen}", None)
             if handler:
                 elotte = self._sound_state()
@@ -922,6 +1064,17 @@ class ServiceMenuController:
     # szolal meg, de nem is hibazik.
     sounds = None
     _sound_played = False
+    # 0.0 = "meg nem nyult hozza senki": ilyenkor a magatol-kilepes nem
+    # indul el. A tesztek object.__new__-val keszitenek peldanyt, azokban
+    # ez igy soha nem lep ki varatlanul.
+    last_input_at = 0.0
+    last_input_was_cabinet = True
+    # A magatol-kilepes ezeket vizsgalja meg minden kepkockan: ha valami
+    # fut vagy nincs elmentve, nem lephet ki. Osztalyszinten is kellenek,
+    # kulonben az object.__new__-val keszult peldanyokon elhasal.
+    gui_update_worker = None
+    analog_dirty = False
+    analog_save_pending = False
     confirm_action = ""
     confirm_question = ""
     confirm_detail = ""
@@ -1375,11 +1528,13 @@ class ServiceMenuController:
 
     def tick(self, now=None):
         """Ujrakuldi az EEPROM-parancsot, amig nyugtazas vagy timeout nem jon."""
+        most = time.monotonic() if now is None else now
         self._poll_log_upload()
         self._poll_wifi()
+        self._service_idle_exit(most)
         if self.screen != "analog_test" or not self.analog_save_pending:
             return
-        self._service_analog_save(time.monotonic() if now is None else now)
+        self._service_analog_save(most)
 
     def _service_analog_save(self, now):
         if now >= self.analog_save_deadline:

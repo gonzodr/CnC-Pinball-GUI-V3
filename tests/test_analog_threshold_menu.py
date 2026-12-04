@@ -210,26 +210,11 @@ class AccelerationTests(unittest.TestCase):
         self.assertEqual(c.analog_thresholds[0], 0)
 
 
-class BabuGUI(object):
-    """Annyi a ScoreGUI-bol, amennyit a render_service_menu hasznal."""
-
-    SCREEN_W = 640
-    SCREEN_H = 480
-    SERVICE_MENU_BG_COLOR = (10, 10, 14)
-
-    def __init__(self):
-        self.active = True
-        self.screen = pygame.Surface((self.SCREEN_W, self.SCREEN_H))
-        betu = pygame.font.Font(None, 18)
-        self.font_service_title = betu
-        self.font_service_item = betu
-        self.font_service_hint = betu
-        self.sorok = []
-
-    def _draw_service_line(self, text, y, kijelolt=False):
-        self.sorok.append((text, y, kijelolt))
-        felulet = self.font_service_item.render(str(text), True, (220, 220, 220))
-        self.screen.blit(felulet, (30, y))
+# A babu GUI-t egy helyen tartjuk: ez a masolat korabban lemaradt a
+# render_service_menu uj segedmetodusairol, es ettol ez a fajl hasalt el
+# egy olyan valtozasra, aminek az analog kepernyohoz semmi koze.
+sys.path.insert(0, os.path.dirname(__file__))
+from test_wifi_render import BabuGUI  # noqa: E402
 
 
 class RenderTests(unittest.TestCase):
@@ -289,14 +274,17 @@ class RenderTests(unittest.TestCase):
         # A kabinet gombjai el-vezereltek: a lenyomva tartas EGY esemenyt ad.
         # Ha a sugo "kitartva"-t irna, a szerelo hiaba tartana a gombot.
         # A sugo 30 px-rol indul; ha tullog, a kabineten csak a fele latszik.
-        forras = open(os.path.join(os.path.dirname(__file__), "..", "src",
-                                   "score_gui.py"), encoding="utf-8").read()
-        sugo = ("Bal/Jobb: allit (ismetelve +-5/10)  Zold: kov.sor / MENTES  "
-                "Enter: auto  S: mentes  Esc: vissza")
-        self.assertIn("Bal/Jobb: allit (ismetelve +-5/10)", forras)
-        self.assertNotIn("kitartva gyorsul", forras)
+        from test_service_polish import FenyezoGUI
+        gui = FenyezoGUI()
+        ScoreGUI.render_service_menu(gui, menu())
+        sugo = [sz for sz, _szin, r in gui.kiirt()
+                if r.top == gui.SCREEN_H - 52]
+        self.assertEqual(len(sugo), 1, "pont egy sugo-sor legyen")
+        self.assertIn("smetelve", sugo[0])
+        for tilos in ("kitartva", "tartsd", "nyomva tartva"):
+            self.assertNotIn(tilos, sugo[0].lower())
         betu = pygame.font.Font(None, 18)
-        self.assertLess(30 + betu.size(sugo)[0], BabuGUI.SCREEN_W)
+        self.assertLess(30 + betu.size(sugo[0])[0], gui.SCREEN_W)
 
 
 if __name__ == "__main__":

@@ -3500,8 +3500,129 @@ class ScoreGUI:
             "%d / %d karakter" % (len(entry.text), entry.max_length),
             y + line_h * 2, False)
         self._draw_text_wheel(entry, y + line_h * 4 + 10)
-        return ("Bal/Jobb: kerek (ismetelve gyorsul)   Zold: a kijelolt "
-                "token   Piros: megse")
+        return "A kerek ismetelve nyomva gyorsul."
+
+    # --- Fejlec: hol vagyok ------------------------------------------
+    #
+    # Csak a kepernyo neve allt itt, pedig a menu negy szintig megy
+    # (fomenu -> diagnosztika -> WiFi -> szken). A gep elott, negy gombbal
+    # navigalva nem trivialis kitalalni, hol tartasz, es a piros gomb
+    # hova fog visszavinni.
+
+    SERVICE_TITLES = {
+        "main": "SZERVIZ",
+        "hiscore_edit": "HISCORE",
+        "confirm": "MEGEROSITES",
+        "thanks_edit": "SPECIAL THANKS",
+        "thanks_add_input": "UJ NEV",
+        "input_test": "INPUT TESZT",
+        "serial_monitor": "SERIAL MONITOR",
+        "particle_editor": "PARTICLE",
+        "minigame_difficulty": "MINIGAME DIFFICULTY",
+        "diagnostics": "DIAGNOSZTIKA",
+        "light_test": "LIGHT TEST",
+        "analog_test": "ANALOG TESZT",
+        "version_info": "VERZIO",
+        "updates": "FIRMWARE FRISSITES",
+        "gui_update": "GUI FRISSITES",
+        "shutdown_confirm": "LEALLITAS",
+        "wifi": "HALOZAT",
+        "wifi_profile": "MUVELETEK",
+        "wifi_scan": "LATHATO HALOZATOK",
+        "wifi_add_ssid": "UJ HALOZAT - NEV",
+        "wifi_add_psk": "JELSZO",
+    }
+
+    # Kinek a gyereke - ebbol all ossze a cim-lanc. A "confirm" nem szerepel:
+    # barhonnan johet, ezert a hivo kepernyojet (confirm_back) hasznaljuk.
+    SERVICE_PARENT = {
+        "hiscore_edit": "main",
+        "thanks_edit": "main",
+        "diagnostics": "main",
+        "particle_editor": "main",
+        "minigame_difficulty": "main",
+        "version_info": "main",
+        "updates": "main",
+        "shutdown_confirm": "main",
+        "thanks_add_input": "thanks_edit",
+        "gui_update": "updates",
+        "input_test": "diagnostics",
+        "serial_monitor": "diagnostics",
+        "light_test": "diagnostics",
+        "analog_test": "diagnostics",
+        "wifi": "diagnostics",
+        "wifi_profile": "wifi",
+        "wifi_scan": "wifi",
+        "wifi_add_ssid": "wifi",
+        "wifi_add_psk": "wifi_add_ssid",
+    }
+
+    def service_breadcrumb(self, controller):
+        """A cim-lanc a fomenutol a jelenlegi kepernyoig."""
+        kepernyo = controller.screen
+        if kepernyo == "confirm":
+            # A megerosites barhonnan johet; a hivo kepernyoje a helye.
+            kepernyo = getattr(controller, "confirm_back", "main") or "main"
+            lanc = [self.SERVICE_TITLES.get("confirm", "MEGEROSITES")]
+        else:
+            lanc = []
+        latott = set()
+        while kepernyo and kepernyo not in latott:
+            latott.add(kepernyo)
+            cim = self.SERVICE_TITLES.get(kepernyo)
+            if cim:
+                lanc.insert(0, cim)
+            # A fomenunek nincs szuloje, ezert a .get() allitja meg a
+            # jarast; a latott-halmaz pedig egy elirt szulo-bejegyzes
+            # okozta vegtelen ciklust fog meg - az a gepet FAGYASZTANA.
+            kepernyo = self.SERVICE_PARENT.get(kepernyo)
+        return lanc
+
+    HEADER_X = 30
+    HEADER_GAP = 8
+    HEADER_TRUNCATED = "..."
+
+    def _header_parts(self, lanc):
+        """(felulet, utolso) parok a cim-lanchoz.
+
+        A lanc elejet halvanyabban es kisebben, a jelenlegi kepernyot
+        feheren, nagyban: igy egy pillantasbol latszik, hol all az ember.
+        """
+        reszek = []
+        for i, cim in enumerate(lanc):
+            utolso = i == len(lanc) - 1
+            betu = (self.font_service_title if utolso
+                    else self.font_service_item)
+            szin = (255, 255, 255) if utolso else (135, 135, 150)
+            reszek.append((betu.render(cim, True, szin), utolso))
+        return reszek
+
+    def _draw_service_header(self, controller, jobb_foglalt=0):
+        lanc = self.service_breadcrumb(controller)
+        jobb_szel = self.SCREEN_W - self.HEADER_X - jobb_foglalt
+        nyil = self.font_service_item.render(">", True, (95, 95, 110))
+        koz = nyil.get_width() + 2 * self.HEADER_GAP
+        while True:
+            reszek = self._header_parts(lanc)
+            szeles = (sum(f.get_width() for f, _u in reszek)
+                      + (len(reszek) - 1) * koz)
+            if self.HEADER_X + szeles <= jobb_szel or len(lanc) <= 1:
+                break
+            # Ami nem fer ki, az a lanc ELEJE - a jelenlegi kepernyo neve
+            # sosem eshet le rola, mert pont az a fontos informacio.
+            if lanc[0] == self.HEADER_TRUNCATED:
+                lanc = [self.HEADER_TRUNCATED] + lanc[2:]
+            else:
+                lanc = [self.HEADER_TRUNCATED] + lanc[1:]
+        x = self.HEADER_X
+        for felulet, utolso in reszek:
+            self.screen.blit(felulet, (x, 24 if utolso else 30))
+            x += felulet.get_width() + self.HEADER_GAP
+            if not utolso:
+                self.screen.blit(nyil, (x, 30))
+                x += nyil.get_width() + self.HEADER_GAP
+        pygame.draw.line(self.screen, (80, 80, 90), (30, 60),
+                         (self.SCREEN_W - 30, 60), 2)
 
     def render_service_menu(self, controller):
         """Titkos szerviz menu (Ctrl+M) - egyszeru, sotet, sok-soros
@@ -3512,32 +3633,10 @@ class ScoreGUI:
 
         self.screen.fill(self.SERVICE_MENU_BG_COLOR)
 
-        title_map = {
-            "main": "SZERVIZ MENU",
-            "hiscore_edit": "HISCORE SZERKESZTES",
-            "confirm": "MEGEROSITES",
-            "thanks_edit": "SPECIAL THANKS NEVEK",
-            "thanks_add_input": "UJ NEV",
-            "input_test": "INPUT / GOMB TESZT",
-            "serial_monitor": "SERIAL MONITOR (RAW)",
-            "particle_editor": "PARTICLE SZERKESZTO",
-            "minigame_difficulty": "MINIGAME DIFFICULTY",
-            "diagnostics": "DIAGNOSZTIKA",
-            "light_test": "LIGHT TEST",
-            "analog_test": "ANALOG BEMENET-TESZT",
-            "version_info": "VERZIO INFO",
-            "updates": "FIRMWARE FRISSITES",
-            "gui_update": "GUI FRISSITES",
-            "shutdown_confirm": "FLIPPER LEALLITASA",
-            "wifi": "HALOZAT / WIFI",
-            "wifi_profile": "HALOZAT MUVELETEK",
-            "wifi_scan": "LATHATO HALOZATOK",
-            "wifi_add_ssid": "UJ HALOZAT - NEV",
-            "wifi_add_psk": "UJ HALOZAT - JELSZO",
-        }
-        title_surf = self.font_service_title.render(title_map.get(controller.screen, ""), True, (255, 255, 255))
-        self.screen.blit(title_surf, (30, 24))
-        pygame.draw.line(self.screen, (80, 80, 90), (30, 60), (self.SCREEN_W - 30, 60), 2)
+        # Eloszor a visszaszamlalas, hogy a cim-lanc tudja, mennyi hely
+        # marad neki jobbra - igy a ketto sosem ir egymasra.
+        foglalt = self._draw_idle_countdown(controller)
+        self._draw_service_header(controller, foglalt)
 
         y = 80
         line_h = 28
@@ -3547,14 +3646,13 @@ class ScoreGUI:
             self._draw_service_list(
                 [cimke for _cel, cimke in controller.MAIN_ITEMS],
                 controller.cursor, y, line_h)
-            hint = ("Fel/Le: sor   Zold: kivalaszt   Piros: kilepes   "
-                    "(billentyuzeten F1-F12 is)")
+            hint = "Billentyuzetrol az F1-F12 is valaszt."
 
         elif controller.screen == "updates":
             self._draw_service_list(
                 [cimke for _cel, cimke in controller.UPDATE_ITEMS],
                 controller.cursor, y, line_h)
-            hint = "Fel/Le: sor   Zold: inditas   Piros: vissza"
+            hint = ""
 
         elif controller.screen == "gui_update":
             worker = controller.gui_update_worker
@@ -3562,12 +3660,10 @@ class ScoreGUI:
                 lines = ["GUI letoltes a Git repobol (csak fast-forward).",
                          "A helyi kod/asset modositasokat nem irjuk felul.",
                          "Enter / zold: frissites inditasa."]
-                hint = "Zold: frissites   Piros: vissza"
+                hint = ""
             else:
                 lines = worker.get_lines()[-10:]
-                hint = ("Zold: GUI ujrainditas   Piros: vissza" if worker.success
-                        else "Piros: vissza" if worker.done
-                        else "Frissites folyamatban...")
+                hint = "" if worker.done else "Frissites folyamatban..."
             for i, line in enumerate(lines):
                 self._draw_service_line(line[:70], y + i * line_h, False)
 
@@ -3579,7 +3675,7 @@ class ScoreGUI:
                                     controller.shutdown_cursor == 1)
             self._draw_service_line("A tapot csak a Pi leallasa utan kapcsold ki.",
                                     y + line_h * 5, False)
-            hint = "Fel/Le: valasztas   Zold: megerosites   Piros: megse"
+            hint = ""
 
         elif controller.screen == "hiscore_edit":
             # Ket hasabos sorok (nev balra, pontszam jobbra), ezert itt
@@ -3606,7 +3702,7 @@ class ScoreGUI:
                 score_surf = self.font_service_item.render(f"{entry['score']:,}", True, color)
                 score_rect = score_surf.get_rect(right=self.SCREEN_W - 30, top=row_y)
                 self.screen.blit(score_surf, score_rect)
-            hint = "Fel/Le: sor   Zold: torles   Piros: vissza"
+            hint = ""
 
         elif controller.screen == "confirm":
             # A sorrend es az alapertek a vezerloben van (confirm_lines):
@@ -3614,7 +3710,7 @@ class ScoreGUI:
             for i, (szoveg, kijelolt) in enumerate(controller.confirm_lines()):
                 if szoveg:
                     self._draw_service_line(szoveg, y + i * line_h, kijelolt)
-            hint = "Fel/Le: valasztas   Zold: megerosites   Piros: megse"
+            hint = ""
 
         elif controller.screen == "thanks_edit":
             names = controller.thanks_manager.names
@@ -3626,7 +3722,7 @@ class ScoreGUI:
             sorok.append(">> UJ NEV FELVETELE")
             self._draw_service_list(sorok, controller.cursor,
                                     y if names else y + line_h, line_h)
-            hint = "Fel/Le: sor   Zold: felvetel / torles   Piros: vissza"
+            hint = ""
 
         elif controller.screen == "thanks_add_input":
             hint = self._draw_text_entry_screen(
@@ -3640,7 +3736,7 @@ class ScoreGUI:
             for i, (ts, kind) in enumerate(events):
                 ago = now - ts
                 self._draw_service_line(f"{kind:<18} {ago:5.1f}s", y + i * line_h, i == 0)
-            hint = "Piros: vissza"
+            hint = ""
 
         elif controller.screen == "serial_monitor":
             now = time.time()
@@ -3655,7 +3751,7 @@ class ScoreGUI:
                     ago = now - ts
                     display = line if len(line) <= 40 else line[:37] + "..."
                     self._draw_service_line(f"{ago:5.1f}s  {display}", y + i * line_h, i == 0)
-            hint = "Piros: vissza"
+            hint = ""
 
         elif controller.screen == "particle_editor":
             ps = controller.particle_settings
@@ -3703,7 +3799,7 @@ class ScoreGUI:
             self._draw_service_line(">> ALAPERTELMEZESEK VISSZAALLITASA",
                                     y + reset_row * row_h,
                                     controller.cursor == reset_row)
-            hint = "Fel/Le: sor   Bal/Jobb: ertek   Zold: kov.sor / muvelet   Piros: vissza"
+            hint = ""
 
         elif controller.screen == "minigame_difficulty":
             settings = controller.minigame_settings
@@ -3759,14 +3855,13 @@ class ScoreGUI:
                 self._draw_service_line(">> MINDET NORMAL-RA",
                                         y + reset_row * row_h,
                                         controller.cursor == reset_row)
-            hint = ("Fel/Le: sor   Bal/Jobb: difficulty   "
-                    "Zold: kov.sor / muvelet   Piros: vissza")
+            hint = ""
 
         elif controller.screen == "diagnostics":
             self._draw_service_list(
                 [cimke for _cel, cimke in controller.get_diagnostic_items()],
                 controller.cursor, y, line_h)
-            hint = "Fel/Le: sor   Zold: kivalaszt / ON-OFF   Piros: vissza"
+            hint = ""
 
         elif controller.screen == "analog_test":
             names = controller.analog_names
@@ -3823,10 +3918,7 @@ class ScoreGUI:
             # "ismetelve", nem "kitartva": a kabinet gombjai el-vezereltek,
             # tehat a lenyomva tartas egyetlen esemenyt ad (lasd a
             # ServiceMenuController.ANALOG_ACCEL_STEPS kommentjet).
-            hint = (
-                "Bal/Jobb: allit (ismetelve +-5/10)   "
-                "Zold: kov.sor / MENTES   Piros: vissza"
-            )
+            hint = "Ismetelve nyomva a lepes +-5, majd +-10."
 
         elif controller.screen == "light_test":
             effects = controller.light_effects
@@ -3838,13 +3930,12 @@ class ScoreGUI:
                 self._draw_service_list(
                     ["ID %-3s %s" % (eid, nev) for eid, nev in effects],
                     controller.cursor, y, line_h)
-            hint = ("Bal/Jobb: valt effekt   "
-                    "Piros: stop + vissza a diagnosztikaba")
+            hint = "A kivalasztott effekt azonnal elindul."
 
         elif controller.screen == "version_info":
             for i, line in enumerate(controller.get_version_info_lines()):
                 self._draw_service_line(line, y + i * line_h, False)
-            hint = "Piros: vissza"
+            hint = ""
 
         elif controller.screen == "wifi":
             allapot = controller.wifi_status or {}
@@ -3880,8 +3971,7 @@ class ScoreGUI:
             if controller.wifi_error:
                 self._draw_service_line("HIBA: " + controller.wifi_error[:70],
                                         self.LIST_BOTTOM_Y - line_h, False)
-            hint = ("Fel/Le: sor   Zold: halozat muveletei / "
-                    "kivalasztas   Piros: vissza")
+            hint = ""
 
         elif controller.screen == "wifi_profile":
             self._draw_service_line("Halozat: %s" % controller.wifi_profile_name,
@@ -3889,7 +3979,7 @@ class ScoreGUI:
             for i, (_kulcs, cimke) in enumerate(controller.get_wifi_profile_items()):
                 self._draw_service_line(cimke, y + (i + 2) * line_h,
                                         i == controller.cursor)
-            hint = "Fel/Le: muvelet   Zold: vegrehajtas   Piros: vissza"
+            hint = ""
 
         elif controller.screen == "wifi_scan":
             if controller.wifi_busy_label:
@@ -3907,7 +3997,7 @@ class ScoreGUI:
                                       halo.get("biztonsag", ""))
                  for halo in controller.wifi_networks],
                 controller.cursor, y + line_h, line_h)
-            hint = "Fel/Le: halozat   Zold: ezt veszem fel   Piros: vissza"
+            hint = ""
 
         elif controller.screen == "wifi_add_ssid":
             hint = self._draw_text_entry_screen(
@@ -3926,21 +4016,57 @@ class ScoreGUI:
 
         hint_surf = self.font_service_hint.render(hint, True, (140, 140, 150))
         self.screen.blit(hint_surf, (30, self.SCREEN_H - 52))
+        self._draw_button_legend(controller)
 
-        # Cabinet-gomb legenda: a szinek fizikailag is azonnal osszekotik
-        # az also segitseget a piros/zold/sarga kezeloszervekkel.
+    # A legenda szinei fizikailag osszekotik az also segitseget a kabinet
+    # piros/zold/sarga kezeloszerveivel.
+    LEGEND_RED = (255, 55, 55)
+    LEGEND_GREEN = (55, 220, 90)
+    LEGEND_YELLOW = (245, 205, 55)
+    LEGEND_DIM = (80, 80, 92)
+
+    def _draw_button_legend(self, controller):
+        piros, zold, flipper = controller.button_legend()
+        # Billentyuzeten a gomb neve nem segit - ott a billentyu kell.
+        kabinet = getattr(controller, "last_input_was_cabinet", True)
         legend_y = self.SCREEN_H - 20
-        legend = (
-            ((255, 55, 55), 34, "ESC / VISSZA"),
-            ((55, 220, 90), 205, "ENTER / OK"),
+        x = 34
+        tetelek = (
+            (self.LEGEND_RED, 1, piros, "Esc"),
+            (self.LEGEND_GREEN, 1, zold, "Enter"),
+            (self.LEGEND_YELLOW, 2, flipper, "Bal/Jobb"),
         )
-        for color, dot_x, label in legend:
-            pygame.draw.circle(self.screen, color, (dot_x, legend_y), 6)
-            label_surf = self.font_service_hint.render(label, True, color)
-            self.screen.blit(label_surf, (dot_x + 11, legend_y - label_surf.get_height() // 2))
+        for szin, pottyok, cimke, billentyu in tetelek:
+            aktiv = bool(cimke)
+            rajz_szin = szin if aktiv else self.LEGEND_DIM
+            for i in range(pottyok):
+                pygame.draw.circle(self.screen, rajz_szin,
+                                   (x + i * 16, legend_y), 6)
+            x += (pottyok - 1) * 16 + 11
+            szoveg = cimke if aktiv else "-"
+            if aktiv and not kabinet:
+                szoveg = "%s: %s" % (billentyu, cimke)
+            felulet = self.font_service_hint.render(szoveg, True, rajz_szin)
+            self.screen.blit(
+                felulet, (x, legend_y - felulet.get_height() // 2))
+            x += felulet.get_width() + 22
 
-        # A ket flippergomb egyforma sarga jelolest kap.
-        pygame.draw.circle(self.screen, (245, 205, 55), (386, legend_y), 6)
-        pygame.draw.circle(self.screen, (245, 205, 55), (402, legend_y), 6)
-        lr_surf = self.font_service_hint.render("BAL / JOBB", True, (245, 205, 55))
-        self.screen.blit(lr_surf, (414, legend_y - lr_surf.get_height() // 2))
+    IDLE_COUNTDOWN_Y = 30
+
+    def _draw_idle_countdown(self, controller):
+        """Az utolso husz masodpercben kiirja, hogy magatol ki fog lepni -
+        kulonben varatlanul tunne el a menu az ember orra elol.
+
+        A jobb felso sarokba kerul, nem a hint-sorba: ott a leghosszabb
+        segitsegsor szele mar 600 px-nel van, es a ketto egymasra irna.
+        Visszaadja a lefoglalt szelesseget, hogy a cim-lanc kiterhessen.
+        """
+        hatra = controller.idle_seconds_left()
+        if hatra is None:
+            return 0
+        szoveg = "Visszateres a jatekhoz: %d mp" % max(0, int(hatra))
+        felulet = self.font_service_hint.render(szoveg, True, (230, 180, 90))
+        self.screen.blit(
+            felulet, felulet.get_rect(right=self.SCREEN_W - 30,
+                                      top=self.IDLE_COUNTDOWN_Y))
+        return felulet.get_width() + 12

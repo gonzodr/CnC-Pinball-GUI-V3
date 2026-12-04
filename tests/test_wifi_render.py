@@ -46,13 +46,32 @@ class BabuGUI(object):
     list_window = staticmethod(ScoreGUI.list_window)
     _draw_service_list = ScoreGUI._draw_service_list
 
+    # A fejlec (cim-lanc), a gomb-legenda es a tetlensegi visszaszamlalas
+    # szinten az IGAZI metodusokkal rajzolodik.
+    SERVICE_TITLES = ScoreGUI.SERVICE_TITLES
+    SERVICE_PARENT = ScoreGUI.SERVICE_PARENT
+    HEADER_X = ScoreGUI.HEADER_X
+    HEADER_GAP = ScoreGUI.HEADER_GAP
+    HEADER_TRUNCATED = ScoreGUI.HEADER_TRUNCATED
+    LEGEND_RED = ScoreGUI.LEGEND_RED
+    LEGEND_GREEN = ScoreGUI.LEGEND_GREEN
+    LEGEND_YELLOW = ScoreGUI.LEGEND_YELLOW
+    LEGEND_DIM = ScoreGUI.LEGEND_DIM
+    IDLE_COUNTDOWN_Y = ScoreGUI.IDLE_COUNTDOWN_Y
+    service_breadcrumb = ScoreGUI.service_breadcrumb
+    _header_parts = ScoreGUI._header_parts
+    _draw_service_header = ScoreGUI._draw_service_header
+    _draw_button_legend = ScoreGUI._draw_button_legend
+    _draw_idle_countdown = ScoreGUI._draw_idle_countdown
+
     def __init__(self):
         self.active = True
         self.screen = pygame.Surface((self.SCREEN_W, self.SCREEN_H))
-        betu = pygame.font.Font(None, 18)
-        self.font_service_title = betu
-        self.font_service_item = betu
-        self.font_service_hint = betu
+        # Ugyanazok a betumeretek, mint a gepen (ScoreGUI.__init__):
+        # kulonben a "kifer-e" jellegu allitasok hamis biztonsagot adnak.
+        self.font_service_title = pygame.font.Font(None, 32)
+        self.font_service_item = pygame.font.Font(None, 24)
+        self.font_service_hint = pygame.font.Font(None, 18)
         self.sorok = []
 
     def _draw_service_line(self, text, y, kijelolt=False):

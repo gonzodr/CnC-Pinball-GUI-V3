@@ -372,12 +372,8 @@ class NoHiddenKeysTests(unittest.TestCase):
     def test_every_drawn_screen_has_a_handler(self):
         # Ha egy kepernyo cime letezik, de a kezeloje nem, az a kepernyo
         # a gepen beragad: semmilyen gomb nem visz ki belole.
-        import re
-        forras = open(os.path.join(os.path.dirname(__file__), "..", "src",
-                                   "score_gui.py"), encoding="utf-8").read()
-        reszlet = forras[forras.index("title_map = {"):]
-        reszlet = reszlet[:reszlet.index("}")]
-        for kepernyo in re.findall(r'"(\w+)":', reszlet):
+        from score_gui import ScoreGUI
+        for kepernyo in ScoreGUI.SERVICE_TITLES:
             self.assertTrue(
                 hasattr(ServiceMenuController, "_handle_%s" % kepernyo),
                 "nincs kezeloje: %s" % kepernyo)

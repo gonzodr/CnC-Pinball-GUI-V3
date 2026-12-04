@@ -227,12 +227,8 @@ class WiringTests(unittest.TestCase):
 
     def test_the_depth_map_covers_every_screen_the_menu_can_show(self):
         # Hianyzo bejegyzes eseten a hang iranya (be/ki) talalgatas lenne.
-        import re
-        forras = open(os.path.join(os.path.dirname(__file__), "..", "src",
-                                   "score_gui.py"), encoding="utf-8").read()
-        reszlet = forras[forras.index("title_map = {"):]
-        reszlet = reszlet[:reszlet.index("}")]
-        for kepernyo in re.findall(r'"(\w+)":', reszlet):
+        from score_gui import ScoreGUI
+        for kepernyo in ScoreGUI.SERVICE_TITLES:
             self.assertIn(kepernyo, ServiceMenuController.SCREEN_DEPTH)
 
     def test_the_confirmation_is_the_deepest_screen(self):
