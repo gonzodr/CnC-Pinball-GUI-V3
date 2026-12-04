@@ -131,7 +131,6 @@ class ServiceMenuController:
         # tick() olvassa; egyetlen referencia-csere, ezert nem kell zar.
         self._upload_thread = None
         self._upload_result = None
-        self._archive_confirm_until = 0.0
         # --- WiFi kepernyo allapota ---
         self.wifi = WifiManager()
         self.wifi_worker = WifiWorker(self.wifi)
@@ -142,9 +141,18 @@ class ServiceMenuController:
         self.wifi_busy_label = ""
         self.wifi_add_ssid = ""
         self.wifi_add_psk = ""
-        self._wifi_forget_confirm_until = 0.0
+        self.wifi_profile_name = ""
 
         self._pending_delete_index = None
+
+        # Megerosito kepernyo allapota (lasd _ask_confirm).
+        self.confirm_action = ""
+        self.confirm_question = ""
+        self.confirm_detail = ""
+        self.confirm_yes = ""
+        self.confirm_back = "main"
+        self.confirm_back_cursor = 0
+        self.confirm_cursor = 0
 
         # Szovegbevitel (Thanks nev, WiFi SSID/jelszo). Egyetlen peldany:
         # egyszerre csak egy szoveget irunk, es igy a kepernyo valtasakor
@@ -344,6 +352,77 @@ class ServiceMenuController:
             elif self.gui_update_worker.done and self.gui_update_worker.success:
                 self.should_restart_gui = True
 
+    # --- Megerosito kepernyo -------------------------------------------
+    #
+    # Egyetlen forma minden visszafordithatatlan muveletre. Korabban ketto
+    # volt: a leallitas kurzoros listat hasznalt "Megse" alapertekkel - ez a
+    # helyes -, a hiscore-torles es az osszes-hiscore-torles viszont Y VAGY
+    # ENTER hatasara azonnal torolt, es a kiirt "Y - Igen / N - Nem" olyan
+    # gombokat nevez meg, amik a kabinetben nem leteznek. A zold Shoot gomb
+    # Entert kuld, a hiscore listan pedig a zold gomb LEPTET: ket egymas
+    # utani zold koppintas igy kitorolte a kijelolt eredmenyt - a teljes
+    # tabla torlesenel az egesz tablat. Mostantol a kurzor mindig a
+    # "Megse"-n all, es a torles kulon lepes.
+
+    CONFIRM_ACTIONS = {
+        "hiscore_delete": "_do_hiscore_delete",
+        "hiscore_reset": "_do_hiscore_reset",
+        "thanks_delete": "_do_thanks_delete",
+        "wifi_forget": "_do_wifi_forget",
+        "log_archive_clear": "_do_clear_log_archive",
+        "particle_reset": "_do_particle_reset",
+        "minigame_reset": "_do_minigame_reset",
+    }
+
+    def _ask_confirm(self, action, question, yes_label, back_screen,
+                     detail="", back_cursor=None):
+        """Megerositest ker. A kurzor szandekosan a "Megse"-n indul."""
+        self.confirm_action = action
+        self.confirm_question = question
+        self.confirm_yes = yes_label
+        self.confirm_detail = detail
+        self.confirm_back = back_screen
+        self.confirm_back_cursor = (self.cursor if back_cursor is None
+                                    else back_cursor)
+        self.confirm_cursor = 0
+        self.screen = "confirm"
+
+    def _handle_confirm(self, event):
+        if event.key in (pygame.K_ESCAPE, pygame.K_n):
+            self._close_confirm()
+        elif event.key in (pygame.K_UP, pygame.K_DOWN,
+                           pygame.K_LEFT, pygame.K_RIGHT):
+            self.confirm_cursor = 1 - self.confirm_cursor
+        elif event.key == pygame.K_y:
+            self._run_confirmed()
+        elif event.key == pygame.K_RETURN:
+            if self.confirm_cursor == 1:
+                self._run_confirmed()
+            else:
+                self._close_confirm()
+
+    def _run_confirmed(self):
+        metodus = self.CONFIRM_ACTIONS.get(self.confirm_action)
+        self._close_confirm()
+        if metodus:
+            getattr(self, metodus)()
+
+    def _close_confirm(self):
+        self.screen = self.confirm_back or "main"
+        self.cursor = self.confirm_back_cursor
+        self.confirm_action = ""
+        self.confirm_cursor = 0
+
+    def confirm_lines(self):
+        """(szoveg, kijelolt-e) parok a rajzolashoz - a sorrend es az
+        alapertek igy a vezerloben van, nem a rendererben."""
+        sorok = [(self.confirm_question, False), ("", False),
+                 ("Megse / vissza", self.confirm_cursor == 0),
+                 (self.confirm_yes, self.confirm_cursor == 1)]
+        if self.confirm_detail:
+            sorok += [("", False), (self.confirm_detail, False)]
+        return sorok
+
     def _handle_shutdown_confirm(self, event):
         if event.key == pygame.K_ESCAPE:
             self._go_main()
@@ -382,7 +461,17 @@ class ServiceMenuController:
     # muveletek - szkenneles, kapcsolodas - hatterszalon futnak, kulonben
     # a menu masodpercekre befagyna.
 
-    WIFI_FORGET_CONFIRM_SEC = 5.0
+    # Egy profilon vegezheto muveletek. Korabban a "preferalt" a P, az
+    # "elfelejtes" a Del billentyun volt - vagyis a kabinetbol egyik sem
+    # volt elerheto. A zold gomb a listan a kapcsolodast jelentette, es
+    # nem volt tobb szabad gomb, igy ezek kaptak sajat almenut. Igy a
+    # kapcsolodas ket nyomas lett, de az almenu elso sora pont az, tehat
+    # a megszokott "zold, zold" tovabbra is kapcsolodik.
+    WIFI_PROFILE_ACTIONS = [
+        ("connect", "Kapcsolodas erre a halozatra"),
+        ("prefer", "Preferalt halozat: be / ki"),
+        ("forget", "Halozat elfelejtese"),
+    ]
     WIFI_ACTIONS = [
         ("scan", "Halozatok keresese"),
         ("add", "Uj halozat felvetele"),
@@ -469,6 +558,50 @@ class ServiceMenuController:
             elemek.append(("action", cimke, kulcs))
         return elemek
 
+    def _wifi_cel_profil(self):
+        """A muvelet celja: az almenuben a nevvel megjegyzett profil, a
+        listan a kurzoron allo. Nev szerint keresunk, mert a lista a
+        hatterbeli frissites utan ujrarendezodhet."""
+        if self.screen in ("wifi_profile", "confirm") and self.wifi_profile_name:
+            for profil in self.wifi_profiles:
+                if profil.get("nev") == self.wifi_profile_name:
+                    return profil
+            return None
+        kijelolt = self._wifi_kijelolt()
+        if kijelolt is None or kijelolt[0] != "profile":
+            return None
+        return kijelolt[2]
+
+    def get_wifi_profile_items(self):
+        """Az almenu sorai - a preferalt sor kiirja a jelenlegi allast."""
+        profil = self._wifi_cel_profil()
+        elemek = []
+        for kulcs, cimke in self.WIFI_PROFILE_ACTIONS:
+            if kulcs == "prefer" and profil is not None:
+                cimke = ("Preferalt halozat: BE -> ki"
+                         if profil.get("prioritas", 0) >= 200
+                         else "Preferalt halozat: ki -> BE")
+            elemek.append((kulcs, cimke))
+        return elemek
+
+    def _handle_wifi_profile(self, event):
+        elemek = self.get_wifi_profile_items()
+        if event.key == pygame.K_ESCAPE:
+            self.screen = "wifi"
+            self.cursor = 0
+        elif event.key == pygame.K_UP:
+            self.cursor = (self.cursor - 1) % len(elemek)
+        elif event.key == pygame.K_DOWN:
+            self.cursor = (self.cursor + 1) % len(elemek)
+        elif event.key == pygame.K_RETURN:
+            kulcs, _cimke = elemek[self.cursor]
+            if kulcs == "connect":
+                self._wifi_connect_named()
+            elif kulcs == "prefer":
+                self._wifi_toggle_prefer()
+            elif kulcs == "forget":
+                self._wifi_forget()
+
     def _wifi_kijelolt(self):
         elemek = self.get_wifi_items()
         if not elemek:
@@ -506,6 +639,14 @@ class ServiceMenuController:
             elif adat == "refresh":
                 self._wifi_refresh()
             return
+        self.wifi_profile_name = adat.get("nev", "")
+        self.screen = "wifi_profile"
+        self.cursor = 0
+
+    def _wifi_connect_named(self):
+        adat = self._wifi_cel_profil()
+        if adat is None:
+            return
         if adat.get("aktiv"):
             self.status_message = "Mar ezen a halozaton vagy."
             return
@@ -519,10 +660,9 @@ class ServiceMenuController:
         self._wifi_start("Kapcsolodas: %s" % nev, munka)
 
     def _wifi_toggle_prefer(self):
-        kijelolt = self._wifi_kijelolt()
-        if kijelolt is None or kijelolt[0] != "profile":
+        adat = self._wifi_cel_profil()
+        if adat is None:
             return
-        adat = kijelolt[2]
         if not adat.get("tartos"):
             self.status_message = "Ezt a netplan generalja - a prioritasa nem mentheto."
             return
@@ -540,10 +680,12 @@ class ServiceMenuController:
         self._wifi_start("Prioritas allitasa", munka)
 
     def _wifi_forget(self):
-        kijelolt = self._wifi_kijelolt()
-        if kijelolt is None or kijelolt[0] != "profile":
+        """Megerositest ker. Korabban "nyomd meg megegyszer" volt, ami
+        statuszsorban elrejtett masodik lepes; most ugyanaz a megerosito
+        kepernyo jon, mint minden mas visszafordithatatlan muveletre."""
+        adat = self._wifi_cel_profil()
+        if adat is None:
             return
-        adat = kijelolt[2]
         if adat.get("aktiv"):
             self.status_message = "Ez az eppen hasznalt halozat - elobb valts masikra."
             return
@@ -551,12 +693,18 @@ class ServiceMenuController:
             self.status_message = "Ezt a netplan generalja, innen nem torolheto."
             return
         nev = adat.get("nev", "")
-        most = time.monotonic()
-        if most > self._wifi_forget_confirm_until:
-            self._wifi_forget_confirm_until = most + self.WIFI_FORGET_CONFIRM_SEC
-            self.status_message = "Biztos? Nyomd meg megegyszer: %s torlese" % nev
+        self.wifi_profile_name = nev
+        self._ask_confirm("wifi_forget",
+                          "Elfelejtsem ezt a halozatot: %s ?" % nev,
+                          "Igen, elfelejtes",
+                          self.screen,
+                          detail="A jelszot ujra be kell majd irni.")
+
+    def _do_wifi_forget(self):
+        adat = self._wifi_cel_profil()
+        if adat is None:
             return
-        self._wifi_forget_confirm_until = 0.0
+        nev = adat.get("nev", "")
 
         def munka():
             ok, hiba = self.wifi.forget(nev)
@@ -658,14 +806,12 @@ class ServiceMenuController:
         41: "Helyi hiba (tele a lemez vagy jogosultsag)",
     }
     UPLOAD_TIMEOUT_SEC = 180.0
-    ARCHIVE_CONFIRM_SEC = 5.0
 
     # Osztalyszintu alapertekek: a tesztek egy resze object.__new__()-val
     # kerüli meg a konstruktort, es a menu akkor sem hasalhat el, ha valaki
     # igy keszit peldanyt.
     _upload_thread = None
     _upload_result = None
-    _archive_confirm_until = 0.0
     _file_count_cache = None
     # A tesztek object.__new__-val keszitenek peldanyt, igy az __init__
     # kimarad - ezeknek osztalyszinten is letezniuk kell.
@@ -678,10 +824,17 @@ class ServiceMenuController:
     wifi_busy_label = ""
     wifi_add_ssid = ""
     wifi_add_psk = ""
-    _wifi_forget_confirm_until = 0.0
+    wifi_profile_name = ""
     # A szovegbeviteli kerek: a rampakkal ellentetben ez allapotmentes
     # inditasig, ezert osztalyszinten is adhato alapertek.
     text_entry = None
+    confirm_action = ""
+    confirm_question = ""
+    confirm_detail = ""
+    confirm_yes = ""
+    confirm_back = "main"
+    confirm_back_cursor = 0
+    confirm_cursor = 0
     _file_count_cache_at = 0.0
 
     # A menu minden kepkockan ujrarajzolodik, es a cimkekben benne van a
@@ -861,19 +1014,19 @@ class ServiceMenuController:
             self.status_message = base
 
     def _clear_log_archive(self):
-        """Ket lepesben torol: a kabinetben konnyu veletlenul Entert nyomni."""
-        now = time.monotonic()
+        """Megerositest ker - ugyanazon a kepernyon, mint minden mas
+        visszafordithatatlan muvelet. Korabban "nyomd meg megegyszer" volt,
+        statuszsorban elrejtett masodik lepeskent."""
         count = self._archive_count()
         if count == 0:
             self.status_message = "Az archivum ures"
-            self._archive_confirm_until = 0.0
             return
-        if now > self._archive_confirm_until:
-            self._archive_confirm_until = now + self.ARCHIVE_CONFIRM_SEC
-            self.status_message = (f"{count} archivalt naplo torlese - "
-                                   "nyomd meg MEGEGYSZER a megerositeshez")
-            return
-        self._archive_confirm_until = 0.0
+        self._ask_confirm("log_archive_clear",
+                          "Torlod a %d archivalt naplot?" % count,
+                          "Igen, torles", "diagnostics",
+                          detail="Csak a MAR FELTOLTOTT naplok archivuma.")
+
+    def _do_clear_log_archive(self):
         removed = 0
         failed = 0
         directory = self._archive_dir()
@@ -1222,37 +1375,76 @@ class ServiceMenuController:
             self.cursor = (self.cursor + 1) % count
         elif event.key in (pygame.K_DELETE, pygame.K_RETURN):
             if self.cursor == score_count:
-                self.screen = "reset_confirm"
-            else:
+                self._ask_confirm(
+                    "hiscore_reset",
+                    "Biztosan torlod az OSSZES hiscore-t?",
+                    "Igen, mind a %d torlese" % score_count,
+                    "hiscore_edit",
+                    detail="Ez nem vonhato vissza.")
+            elif score_count:
                 self._pending_delete_index = self.cursor
-                self.screen = "hiscore_delete_confirm"
+                bejegyzes = self.score_manager.scores[self.cursor]
+                self._ask_confirm(
+                    "hiscore_delete",
+                    "Torlod: %s  %s ?" % (bejegyzes["name"],
+                                          f"{bejegyzes['score']:,}"),
+                    "Igen, torles",
+                    "hiscore_edit")
         elif event.key == pygame.K_ESCAPE:
-            # Innen kozvetlenul kilep a teljes szerviz menubol (nem csak
-            # a fomenube lep vissza), egyenesen az attract-loopba.
-            self.should_exit = True
+            # Egy nyomas = egy szint vissza, mint minden mas kepernyon.
+            # Korabban innen egyenesen az attract-loopba lepett ki, ami a
+            # gep elott allva csapda volt: ugyanaz a piros gomb hol egy
+            # szintet lepett, hol kivagott a menubol.
+            self._go_main()
 
-    def _handle_hiscore_delete_confirm(self, event):
-        if event.key in (pygame.K_y, pygame.K_RETURN):
+    def _do_hiscore_delete(self):
+        if self._pending_delete_index is not None:
             self.score_manager.remove_at(self._pending_delete_index)
             self.status_message = "Torolve!"
-            self.cursor = min(self.cursor, len(self.score_manager.scores) - 1)
+            self.cursor = max(0, min(self.cursor,
+                                     len(self.score_manager.scores) - 1))
         self._pending_delete_index = None
-        self.screen = "hiscore_edit"
+
+    def _do_hiscore_reset(self):
+        self.score_manager.reset()
+        self.status_message = "Az osszes hiscore torolve!"
+        self.cursor = len(self.score_manager.scores)
+
+    def thanks_rows(self):
+        """A nevek, es utanuk egy sorban maga az "uj nev" muvelet.
+
+        Korabban az "A" (felvetel) es a "Del" (torles) csak billentyuzeten
+        letezett, vagyis a kabinetbol ez a kepernyo csak olvashato volt.
+        """
+        return len(self.thanks_manager.names) + 1
 
     def _handle_thanks_edit(self, event):
-        count = len(self.thanks_manager.names)
-        if event.key == pygame.K_UP and count:
+        count = self.thanks_rows()
+        add_row = count - 1
+        if event.key == pygame.K_UP:
             self.cursor = (self.cursor - 1) % count
-        elif event.key == pygame.K_DOWN and count:
+        elif event.key == pygame.K_DOWN:
             self.cursor = (self.cursor + 1) % count
         elif event.key == pygame.K_a:
             self._begin_text_entry("thanks_add_input")
-        elif event.key == pygame.K_DELETE and count:
-            self.thanks_manager.remove_at(self.cursor)
-            self.status_message = "Torolve!"
-            self.cursor = max(0, min(self.cursor, len(self.thanks_manager.names) - 1))
+        elif event.key == pygame.K_RETURN and self.cursor == add_row:
+            self._begin_text_entry("thanks_add_input")
+        elif (event.key in (pygame.K_RETURN, pygame.K_DELETE)
+                and self.cursor != add_row):
+            self._ask_confirm(
+                "thanks_delete",
+                "Torlod ezt a nevet: %s ?"
+                % self.thanks_manager.names[self.cursor],
+                "Igen, torles",
+                "thanks_edit")
         elif event.key == pygame.K_ESCAPE:
             self._go_main()
+
+    def _do_thanks_delete(self):
+        if 0 <= self.cursor < len(self.thanks_manager.names):
+            self.thanks_manager.remove_at(self.cursor)
+            self.status_message = "Torolve!"
+            self.cursor = max(0, min(self.cursor, self.thanks_rows() - 1))
 
     # --- Szovegbevitel: Thanks nev, WiFi SSID, WiFi jelszo -------------
     #
@@ -1380,23 +1572,40 @@ class ServiceMenuController:
         if event.key == pygame.K_ESCAPE:
             self._go_diagnostics()
 
+    def particle_reset_row(self):
+        """Az utolso parameter utani sor maga a visszaallitas muvelete.
+        Korabban csak az "R" billentyu volt, ami a kabinetben nem letezik."""
+        return len(self.particle_settings.keys_in_order())
+
     def _handle_particle_editor(self, event):
         keys = self.particle_settings.keys_in_order()
+        reset_row = self.particle_reset_row()
+        count = reset_row + 1
         if event.key == pygame.K_UP:
-            self.cursor = (self.cursor - 1) % len(keys)
+            self.cursor = (self.cursor - 1) % count
         elif event.key == pygame.K_DOWN:
-            self.cursor = (self.cursor + 1) % len(keys)
-        elif event.key == pygame.K_LEFT:
-            self.particle_settings.adjust(keys[self.cursor], -1)
-        elif event.key == pygame.K_RIGHT:
-            self.particle_settings.adjust(keys[self.cursor], +1)
+            self.cursor = (self.cursor + 1) % count
+        elif event.key in (pygame.K_LEFT, pygame.K_RIGHT):
+            # A muvelet-soron a bal/jobb ne alllitson erteket: kulonben az
+            # egy sorral feljebbi parametert hangolna at eszrevetlenul.
+            if self.cursor != reset_row:
+                irany = -1 if event.key == pygame.K_LEFT else +1
+                self.particle_settings.adjust(keys[self.cursor], irany)
+        elif event.key == pygame.K_RETURN and self.cursor == reset_row:
+            self._ask_confirm(
+                "particle_reset",
+                "Visszaallitod az alapertelmezett reszecske-ertekeket?",
+                "Igen, alapertelmezes", "particle_editor")
         elif event.key == pygame.K_RETURN and getattr(event, "cabinet", False):
-            self.cursor = (self.cursor + 1) % len(keys)
+            self.cursor = (self.cursor + 1) % count
         elif event.key == pygame.K_r:
-            self.particle_settings.reset_defaults()
-            self.status_message = "Alaperelmezesek visszaallitva!"
+            self._do_particle_reset()
         elif event.key == pygame.K_ESCAPE:
             self._go_main()
+
+    def _do_particle_reset(self):
+        self.particle_settings.reset_defaults()
+        self.status_message = "Alapertelmezesek visszaallitva!"
 
     def _handle_minigame_difficulty(self, event):
         if self.minigame_settings is None:
@@ -1404,25 +1613,39 @@ class ServiceMenuController:
                 self._go_main()
             return
         games = self.minigame_settings.GAMES
+        reset_row = len(games)
+        count = reset_row + 1
         if event.key == pygame.K_UP:
-            self.cursor = (self.cursor - 1) % len(games)
+            self.cursor = (self.cursor - 1) % count
         elif event.key == pygame.K_DOWN:
-            self.cursor = (self.cursor + 1) % len(games)
+            self.cursor = (self.cursor + 1) % count
         elif event.key in (pygame.K_LEFT, pygame.K_RIGHT):
-            game_id, _label = games[self.cursor]
-            direction = -1 if event.key == pygame.K_LEFT else 1
-            self.minigame_settings.adjust_difficulty(game_id, direction)
-            self.status_message = (
-                f"{self.minigame_settings.difficulty_label(game_id)} elmentve"
-            )
+            if self.cursor != reset_row:
+                game_id, _label = games[self.cursor]
+                direction = -1 if event.key == pygame.K_LEFT else 1
+                self.minigame_settings.adjust_difficulty(game_id, direction)
+                self.status_message = (
+                    f"{self.minigame_settings.difficulty_label(game_id)} elmentve"
+                )
+        elif event.key == pygame.K_RETURN and self.cursor == reset_row:
+            self._ask_confirm(
+                "minigame_reset",
+                "Minden minijatek NORMAL nehezsegre all?",
+                "Igen, mind NORMAL", "minigame_difficulty")
         elif event.key == pygame.K_RETURN and getattr(event, "cabinet", False):
-            self.cursor = (self.cursor + 1) % len(games)
+            self.cursor = (self.cursor + 1) % count
         elif event.key == pygame.K_r:
             game_id, _label = games[self.cursor]
             self.minigame_settings.reset_normal(game_id)
             self.status_message = "NORMAL visszaallitva"
         elif event.key == pygame.K_ESCAPE:
             self._go_main()
+
+    def _do_minigame_reset(self):
+        for game_id, _label in self.minigame_settings.GAMES:
+            self.minigame_settings.reset_normal(game_id)
+        self.status_message = "Minden minijatek NORMAL"
+
 
     # --- Light test (fenyeffekt teszt a gepen, soros LT parancsokkal) ---
 
@@ -1480,13 +1703,6 @@ class ServiceMenuController:
             eid, name = self.light_effects[self.cursor]
             self._send_light_test(eid)
             self.status_message = f"Jatszik: {name} (ID {eid})"
-
-    def _handle_reset_confirm(self, event):
-        if event.key in (pygame.K_y, pygame.K_RETURN):
-            self.score_manager.reset()
-            self.status_message = "Az osszes hiscore torolve!"
-        self.screen = "hiscore_edit"
-        self.cursor = len(self.score_manager.scores)
 
     def _handle_version_info(self, event):
         if event.key == pygame.K_ESCAPE:

@@ -3462,7 +3462,7 @@ class ScoreGUI:
         title_map = {
             "main": "SZERVIZ MENU",
             "hiscore_edit": "HISCORE SZERKESZTES",
-            "hiscore_delete_confirm": "TOROLJUK?",
+            "confirm": "MEGEROSITES",
             "thanks_edit": "SPECIAL THANKS NEVEK",
             "thanks_add_input": "UJ NEV",
             "input_test": "INPUT / GOMB TESZT",
@@ -3472,12 +3472,12 @@ class ScoreGUI:
             "diagnostics": "DIAGNOSZTIKA",
             "light_test": "LIGHT TEST",
             "analog_test": "ANALOG BEMENET-TESZT",
-            "reset_confirm": "OSSZES HISCORE TORLESE",
             "version_info": "VERZIO INFO",
             "updates": "FIRMWARE FRISSITES",
             "gui_update": "GUI FRISSITES",
             "shutdown_confirm": "FLIPPER LEALLITASA",
             "wifi": "HALOZAT / WIFI",
+            "wifi_profile": "HALOZAT MUVELETEK",
             "wifi_scan": "LATHATO HALOZATOK",
             "wifi_add_ssid": "UJ HALOZAT - NEV",
             "wifi_add_psk": "UJ HALOZAT - JELSZO",
@@ -3493,12 +3493,13 @@ class ScoreGUI:
         if controller.screen == "main":
             for i, (_, label) in enumerate(controller.MAIN_ITEMS):
                 self._draw_service_line(label, y + i * line_h, i == controller.cursor)
-            hint = "Fel/Le + Enter vagy F1-F12: kivalaszt   Esc: kilepes"
+            hint = ("Fel/Le: sor   Zold: kivalaszt   Piros: kilepes   "
+                    "(billentyuzeten F1-F12 is)")
 
         elif controller.screen == "updates":
             for i, (_, label) in enumerate(controller.UPDATE_ITEMS):
                 self._draw_service_line(label, y + i * line_h, i == controller.cursor)
-            hint = "Fel/Le: navigalas   Enter: inditas   Esc: vissza"
+            hint = "Fel/Le: sor   Zold: inditas   Piros: vissza"
 
         elif controller.screen == "gui_update":
             worker = controller.gui_update_worker
@@ -3506,11 +3507,12 @@ class ScoreGUI:
                 lines = ["GUI letoltes a Git repobol (csak fast-forward).",
                          "A helyi kod/asset modositasokat nem irjuk felul.",
                          "Enter / zold: frissites inditasa."]
-                hint = "Enter: frissites   Esc: vissza"
+                hint = "Zold: frissites   Piros: vissza"
             else:
                 lines = worker.get_lines()[-10:]
-                hint = ("Enter: GUI ujrainditas   Esc: vissza" if worker.success
-                        else "Esc: vissza" if worker.done else "Frissites folyamatban...")
+                hint = ("Zold: GUI ujrainditas   Piros: vissza" if worker.success
+                        else "Piros: vissza" if worker.done
+                        else "Frissites folyamatban...")
             for i, line in enumerate(lines):
                 self._draw_service_line(line[:70], y + i * line_h, False)
 
@@ -3522,7 +3524,7 @@ class ScoreGUI:
                                     controller.shutdown_cursor == 1)
             self._draw_service_line("A tapot csak a Pi leallasa utan kapcsold ki.",
                                     y + line_h * 5, False)
-            hint = "Fel/Le: valasztas   Enter: megerosites   Esc: megse"
+            hint = "Fel/Le: valasztas   Zold: megerosites   Piros: megse"
 
         elif controller.screen == "hiscore_edit":
             for i, entry in enumerate(controller.score_manager.scores):
@@ -3542,14 +3544,15 @@ class ScoreGUI:
                 y + reset_index * line_h,
                 controller.cursor == reset_index,
             )
-            hint = "Fel/Le: navigalas   Enter/Del: torles   Esc: kilepes attract modba"
+            hint = "Fel/Le: sor   Zold: torles   Piros: vissza"
 
-        elif controller.screen == "hiscore_delete_confirm":
-            idx = controller._pending_delete_index
-            entry = controller.score_manager.scores[idx] if idx is not None else {"name": "---", "score": 0}
-            self._draw_service_line(f"Torlod: {entry['name']}  {entry['score']:,} ?", y, False)
-            self._draw_service_line("Y - Igen      N - Nem", y + line_h * 2, False)
-            hint = "Y: torles   N/Esc: megse"
+        elif controller.screen == "confirm":
+            # A sorrend es az alapertek a vezerloben van (confirm_lines):
+            # igy a "Megse" elso helye nem a renderer jolelken mulik.
+            for i, (szoveg, kijelolt) in enumerate(controller.confirm_lines()):
+                if szoveg:
+                    self._draw_service_line(szoveg, y + i * line_h, kijelolt)
+            hint = "Fel/Le: valasztas   Zold: megerosites   Piros: megse"
 
         elif controller.screen == "thanks_edit":
             names = controller.thanks_manager.names
@@ -3557,7 +3560,11 @@ class ScoreGUI:
                 self._draw_service_line("(nincs meg nev)", y, False)
             for i, name in enumerate(names):
                 self._draw_service_line(f"{i + 1}. {name}", y + i * line_h, i == controller.cursor)
-            hint = "Fel/Le: navigalas   A: uj nev   Del: torles   Esc: vissza"
+            add_row = controller.thanks_rows() - 1
+            self._draw_service_line(">> UJ NEV FELVETELE",
+                                    y + (add_row + 1) * line_h,
+                                    controller.cursor == add_row)
+            hint = "Fel/Le: sor   Zold: felvetel / torles   Piros: vissza"
 
         elif controller.screen == "thanks_add_input":
             hint = self._draw_text_entry_screen(
@@ -3571,7 +3578,7 @@ class ScoreGUI:
             for i, (ts, kind) in enumerate(events):
                 ago = now - ts
                 self._draw_service_line(f"{kind:<18} {ago:5.1f}s", y + i * line_h, i == 0)
-            hint = "Esc: vissza"
+            hint = "Piros: vissza"
 
         elif controller.screen == "serial_monitor":
             now = time.time()
@@ -3586,7 +3593,7 @@ class ScoreGUI:
                     ago = now - ts
                     display = line if len(line) <= 40 else line[:37] + "..."
                     self._draw_service_line(f"{ago:5.1f}s  {display}", y + i * line_h, i == 0)
-            hint = "Esc: vissza"
+            hint = "Piros: vissza"
 
         elif controller.screen == "particle_editor":
             ps = controller.particle_settings
@@ -3630,7 +3637,11 @@ class ScoreGUI:
             if self._particle_editor_burst is not None:
                 self._particle_editor_burst.draw(self.screen)
 
-            hint = "Fel/Le: parameter   Bal/Jobb: ertek   R: alapertelmezett   Esc: vissza"
+            reset_row = controller.particle_reset_row()
+            self._draw_service_line(">> ALAPERTELMEZESEK VISSZAALLITASA",
+                                    y + reset_row * row_h,
+                                    controller.cursor == reset_row)
+            hint = "Fel/Le: sor   Bal/Jobb: ertek   Zold: kov.sor / muvelet   Piros: vissza"
 
         elif controller.screen == "minigame_difficulty":
             settings = controller.minigame_settings
@@ -3682,12 +3693,17 @@ class ScoreGUI:
                     self.screen.blit(left, (bar_x, labels_y))
                     self.screen.blit(normal, normal.get_rect(centerx=self.SCREEN_W // 2, top=labels_y))
                     self.screen.blit(right, right.get_rect(right=bar_x + bar_w, top=labels_y))
-            hint = "Fel/Le: minigame   Bal/Jobb: difficulty   R: NORMAL   Esc: vissza"
+                reset_row = len(games)
+                self._draw_service_line(">> MINDET NORMAL-RA",
+                                        y + reset_row * row_h,
+                                        controller.cursor == reset_row)
+            hint = ("Fel/Le: sor   Bal/Jobb: difficulty   "
+                    "Zold: kov.sor / muvelet   Piros: vissza")
 
         elif controller.screen == "diagnostics":
             for i, (_, label) in enumerate(controller.get_diagnostic_items()):
                 self._draw_service_line(label, y + i * line_h, i == controller.cursor)
-            hint = "Fel/Le + Enter: kivalaszt / naplozas ON-OFF   Esc: vissza"
+            hint = "Fel/Le: sor   Zold: kivalaszt / ON-OFF   Piros: vissza"
 
         elif controller.screen == "analog_test":
             names = controller.analog_names
@@ -3745,8 +3761,8 @@ class ScoreGUI:
             # tehat a lenyomva tartas egyetlen esemenyt ad (lasd a
             # ServiceMenuController.ANALOG_ACCEL_STEPS kommentjet).
             hint = (
-                "Bal/Jobb: allit (ismetelve +-5/10)  Zold: kov.sor / MENTES  "
-                "Enter: auto  S: mentes  Esc: vissza"
+                "Bal/Jobb: allit (ismetelve +-5/10)   "
+                "Zold: kov.sor / MENTES   Piros: vissza"
             )
 
         elif controller.screen == "light_test":
@@ -3758,17 +3774,13 @@ class ScoreGUI:
                 for i, (eid, name) in enumerate(effects):
                     selected = i == controller.cursor
                     self._draw_service_line(f"ID {eid:<3} {name}", y + i * line_h, selected)
-            hint = "Bal/Jobb: valt effekt   Esc: stop + vissza a diagnosztikaba"
-
-        elif controller.screen == "reset_confirm":
-            self._draw_service_line("Biztosan torlod az OSSZES hiscore-t?", y, False)
-            self._draw_service_line("Y - Igen      N - Nem", y + line_h * 2, False)
-            hint = "Y: torles   N/Esc: megse"
+            hint = ("Bal/Jobb: valt effekt   "
+                    "Piros: stop + vissza a diagnosztikaba")
 
         elif controller.screen == "version_info":
             for i, line in enumerate(controller.get_version_info_lines()):
                 self._draw_service_line(line, y + i * line_h, False)
-            hint = "Esc: vissza"
+            hint = "Piros: vissza"
 
         elif controller.screen == "wifi":
             allapot = controller.wifi_status or {}
@@ -3798,7 +3810,16 @@ class ScoreGUI:
             if controller.wifi_error:
                 self._draw_service_line("HIBA: " + controller.wifi_error[:70],
                                         lista_y + (len(elemek) + 1) * line_h, False)
-            hint = "Enter: kapcsolodas / muvelet   P: preferalt ki-be   Del: elfelejtes   Esc: vissza"
+            hint = ("Fel/Le: sor   Zold: halozat muveletei / "
+                    "kivalasztas   Piros: vissza")
+
+        elif controller.screen == "wifi_profile":
+            self._draw_service_line("Halozat: %s" % controller.wifi_profile_name,
+                                    y, False)
+            for i, (_kulcs, cimke) in enumerate(controller.get_wifi_profile_items()):
+                self._draw_service_line(cimke, y + (i + 2) * line_h,
+                                        i == controller.cursor)
+            hint = "Fel/Le: muvelet   Zold: vegrehajtas   Piros: vissza"
 
         elif controller.screen == "wifi_scan":
             if controller.wifi_busy_label:
@@ -3811,7 +3832,7 @@ class ScoreGUI:
                     halo.get("biztonsag", ""),
                 )
                 self._draw_service_line(cimke, y + (i + 1) * line_h, i == controller.cursor)
-            hint = "Enter: ezt veszem fel   Esc: vissza"
+            hint = "Fel/Le: halozat   Zold: ezt veszem fel   Piros: vissza"
 
         elif controller.screen == "wifi_add_ssid":
             hint = self._draw_text_entry_screen(

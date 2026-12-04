@@ -108,7 +108,11 @@ def menu(profiles=None, networks=None):
     vezerlo.wifi_busy_label = ""
     vezerlo.wifi_add_ssid = ""
     vezerlo.wifi_add_psk = ""
-    vezerlo._wifi_forget_confirm_until = 0.0
+    vezerlo.wifi_profile_name = ""
+    vezerlo.confirm_action = ""
+    vezerlo.confirm_cursor = 0
+    vezerlo.confirm_back = "wifi"
+    vezerlo.confirm_back_cursor = 0
     # A kerek rampajat a menu maga keszili el elso hasznalatkor.
     vezerlo.text_entry = TextEntryController()
     return vezerlo
@@ -187,15 +191,75 @@ class WifiMenuEntryTests(unittest.TestCase):
         self.assertEqual(vezerlo.screen, "diagnostics")
 
 
-class WifiConnectTests(unittest.TestCase):
-    def test_enter_connects_to_the_selected_profile(self):
+def valaszt_profilt(vezerlo, sor=0):
+    """Zold gomb a profil-soron: megnyitja a profil-almenut, majd a
+    kijelolt muveletet vegrehajtja. A kapcsolodas az almenu ELSO sora,
+    tehat a megszokott "zold, zold" tovabbra is kapcsolodik."""
+    vezerlo._handle_wifi(FakeEvent(pygame.K_RETURN))
+    assert vezerlo.screen == "wifi_profile", vezerlo.screen
+    vezerlo.cursor = sor
+    vezerlo._handle_wifi_profile(FakeEvent(pygame.K_RETURN))
+
+
+class WifiProfileMenuTests(unittest.TestCase):
+    """A profil-almenu: enelkul a "preferalt" es az "elfelejtes" csak
+    billentyuzetrol volt elerheto (P es Del), vagyis a kabinetbol soha."""
+
+    def test_green_on_a_profile_opens_the_action_menu(self):
         vezerlo = menu([profil("hotspot")])
         vezerlo._handle_wifi(FakeEvent(pygame.K_RETURN))
+        self.assertEqual(vezerlo.screen, "wifi_profile")
+        self.assertEqual(vezerlo.wifi_profile_name, "hotspot")
+        self.assertEqual(vezerlo.cursor, 0)
+        # Semmi nem tortent meg a halozattal, csak megnyilt a menu.
+        self.assertEqual(vezerlo.wifi.calls, [])
+
+    def test_connecting_is_the_first_action(self):
+        vezerlo = menu([profil("hotspot")])
+        kulcsok = [k for k, _c in vezerlo.get_wifi_profile_items()]
+        self.assertEqual(kulcsok[0], "connect")
+
+    def test_every_profile_action_is_reachable_from_the_menu(self):
+        vezerlo = menu([profil("hotspot")])
+        kulcsok = [k for k, _c in vezerlo.get_wifi_profile_items()]
+        self.assertEqual(set(kulcsok), {"connect", "prefer", "forget"})
+
+    def test_the_prefer_row_says_which_way_it_switches(self):
+        vezerlo = menu([profil("hotspot", prioritas=1)])
+        vezerlo._handle_wifi(FakeEvent(pygame.K_RETURN))
+        cimkek = dict((k, c) for k, c in vezerlo.get_wifi_profile_items())
+        self.assertIn("ki -> BE", cimkek["prefer"])
+        vezerlo.wifi_profiles = [profil("hotspot", prioritas=200)]
+        cimkek = dict((k, c) for k, c in vezerlo.get_wifi_profile_items())
+        self.assertIn("BE -> ki", cimkek["prefer"])
+
+    def test_red_returns_to_the_network_list(self):
+        vezerlo = menu([profil("hotspot")])
+        vezerlo._handle_wifi(FakeEvent(pygame.K_RETURN))
+        vezerlo._handle_wifi_profile(FakeEvent(pygame.K_ESCAPE))
+        self.assertEqual(vezerlo.screen, "wifi")
+
+    def test_the_action_targets_the_remembered_profile_not_the_cursor(self):
+        # Az almenuben a kurzor a MUVELETEN all, nem a profilon - ha a
+        # muvelet a kurzorbol dolgozna, rossz halozatot allitana at.
+        vezerlo = menu([profil("otthon"), profil("hotspot")])
+        vezerlo.cursor = 1
+        vezerlo._handle_wifi(FakeEvent(pygame.K_RETURN))
+        self.assertEqual(vezerlo.wifi_profile_name, "hotspot")
+        vezerlo.cursor = 1  # a "preferalt" sor az almenuben
+        vezerlo._handle_wifi_profile(FakeEvent(pygame.K_RETURN))
+        self.assertIn(("prefer", "hotspot"), vezerlo.wifi.calls)
+
+
+class WifiConnectTests(unittest.TestCase):
+    def test_green_twice_connects_to_the_selected_profile(self):
+        vezerlo = menu([profil("hotspot")])
+        valaszt_profilt(vezerlo)
         self.assertIn(("connect", "hotspot"), vezerlo.wifi.calls)
 
-    def test_enter_on_the_active_profile_does_not_reconnect(self):
+    def test_connecting_to_the_active_profile_does_not_reconnect(self):
         vezerlo = menu([profil("otthon", aktiv=True)])
-        vezerlo._handle_wifi(FakeEvent(pygame.K_RETURN))
+        valaszt_profilt(vezerlo)
         self.assertNotIn(("connect", "otthon"), vezerlo.wifi.calls)
         self.assertIn("Mar ezen", vezerlo.status_message)
 
@@ -203,13 +267,13 @@ class WifiConnectTests(unittest.TestCase):
         vezerlo = menu([profil("hotspot")])
         vezerlo.wifi_worker.busy = True
         vezerlo.wifi_busy_label = "Halozatok keresese"
-        vezerlo._handle_wifi(FakeEvent(pygame.K_RETURN))
+        valaszt_profilt(vezerlo)
         self.assertEqual(vezerlo.wifi.calls, [])
         self.assertIn("Mar fut", vezerlo.status_message)
 
     def test_a_successful_connect_reports_and_refreshes(self):
         vezerlo = menu([profil("hotspot")])
-        vezerlo._handle_wifi(FakeEvent(pygame.K_RETURN))
+        valaszt_profilt(vezerlo)
         vezerlo._poll_wifi()
         self.assertEqual(vezerlo.status_message, "Kapcsolodva: hotspot")
         self.assertIn(("status",), vezerlo.wifi.calls)
@@ -217,7 +281,7 @@ class WifiConnectTests(unittest.TestCase):
     def test_an_error_from_the_helper_lands_on_the_screen(self):
         vezerlo = menu([profil("hotspot")])
         vezerlo.wifi.result = (False, "A kapcsolodas nem sikerult.")
-        vezerlo._handle_wifi(FakeEvent(pygame.K_RETURN))
+        valaszt_profilt(vezerlo)
         vezerlo._poll_wifi()
         self.assertEqual(vezerlo.wifi_error, "A kapcsolodas nem sikerult.")
         self.assertEqual(vezerlo.status_message, "")
@@ -260,24 +324,37 @@ class WifiPreferTests(unittest.TestCase):
 
 
 class WifiForgetTests(unittest.TestCase):
-    def test_the_first_press_only_asks_for_confirmation(self):
+    def test_it_asks_on_the_shared_confirmation_screen(self):
+        # Korabban "nyomd meg megegyszer" volt, statuszsorban elrejtve;
+        # most ugyanaz a kepernyo, mint minden mas torlesnel.
         vezerlo = menu([profil("hotspot")])
         vezerlo._handle_wifi(FakeEvent(pygame.K_DELETE))
+        self.assertEqual(vezerlo.screen, "confirm")
         self.assertEqual(vezerlo.wifi.calls, [])
-        self.assertIn("Biztos", vezerlo.status_message)
+        self.assertIn("hotspot", vezerlo.confirm_question)
 
-    def test_the_second_press_deletes_the_profile(self):
+    def test_the_cursor_starts_on_cancel(self):
         vezerlo = menu([profil("hotspot")])
         vezerlo._handle_wifi(FakeEvent(pygame.K_DELETE))
+        self.assertEqual(vezerlo.confirm_cursor, 0)
+        # A zold gomb ebben az allasban NEM torol.
+        vezerlo._handle_confirm(FakeEvent(pygame.K_RETURN))
+        self.assertEqual(vezerlo.wifi.calls, [])
+        self.assertEqual(vezerlo.screen, "wifi")
+
+    def test_confirming_deletes_the_profile(self):
+        vezerlo = menu([profil("hotspot")])
         vezerlo._handle_wifi(FakeEvent(pygame.K_DELETE))
+        vezerlo._handle_confirm(FakeEvent(pygame.K_DOWN))
+        vezerlo._handle_confirm(FakeEvent(pygame.K_RETURN))
         self.assertIn(("forget", "hotspot"), vezerlo.wifi.calls)
 
-    def test_the_confirmation_expires(self):
+    def test_red_on_the_confirmation_deletes_nothing(self):
         vezerlo = menu([profil("hotspot")])
         vezerlo._handle_wifi(FakeEvent(pygame.K_DELETE))
-        vezerlo._wifi_forget_confirm_until = 0.0
-        vezerlo._handle_wifi(FakeEvent(pygame.K_DELETE))
+        vezerlo._handle_confirm(FakeEvent(pygame.K_ESCAPE))
         self.assertEqual(vezerlo.wifi.calls, [])
+        self.assertEqual(vezerlo.screen, "wifi")
 
     def test_the_active_profile_is_never_deleted(self):
         vezerlo = menu([profil("otthon", aktiv=True)])

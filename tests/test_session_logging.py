@@ -13,8 +13,19 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+import pygame
+
 from session_logger import SWITCH_NAMES, SessionLogger
 from service_menu import ServiceMenuController
+
+
+class FakeKey(object):
+    """Annyi egy pygame KEYDOWN-bol, amennyit a menu olvas."""
+
+    def __init__(self, key):
+        self.key = key
+        self.unicode = ""
+        self.cabinet = True
 
 
 def rows_of(zip_path, csv_name):
@@ -154,6 +165,10 @@ class ArchiveAndUploadMenuTests(unittest.TestCase):
         menu._log_dir_override = log_dir
         # a _log_dir() a serial_reader-bol olvas; itt nincs, ezert raktarozunk
         menu.__dict__["_log_dir"] = lambda: log_dir
+        menu.confirm_action = ""
+        menu.confirm_cursor = 0
+        menu.confirm_back = "diagnostics"
+        menu.confirm_back_cursor = 0
         return menu
 
     def test_every_script_exit_code_has_a_message(self):
@@ -196,7 +211,11 @@ class ArchiveAndUploadMenuTests(unittest.TestCase):
             self.assertIn("77", menu.status_message)
             self.assertIn("egzotikus", menu.status_message)
 
-    def test_archive_clear_needs_two_presses(self):
+    def test_archive_clear_asks_on_the_confirmation_screen(self):
+        # Korabban "nyomd meg megegyszer" volt, statuszsorban elrejtett
+        # masodik lepeskent; most ugyanaz a megerosito kepernyo jon, mint
+        # minden mas visszafordithatatlan muveletre, es a kurzor a
+        # "Megse"-n all.
         with tempfile.TemporaryDirectory() as tmp:
             archive = os.path.join(tmp, "archive")
             os.makedirs(archive)
@@ -205,12 +224,32 @@ class ArchiveAndUploadMenuTests(unittest.TestCase):
             menu = self._menu(tmp)
 
             menu._clear_log_archive()
-            self.assertIn("MEGEGYSZER", menu.status_message)
+            self.assertEqual(menu.screen, "confirm")
+            self.assertEqual(menu.confirm_cursor, 0)
+            self.assertIn("2", menu.confirm_question)
             self.assertEqual(len(os.listdir(archive)), 2, "elsore nem torolhet")
 
+            # A zold gomb a "Megse" allason nem torol.
+            menu._handle_confirm(FakeKey(pygame.K_RETURN))
+            self.assertEqual(len(os.listdir(archive)), 2)
+            self.assertEqual(menu.screen, "diagnostics")
+
             menu._clear_log_archive()
+            menu._handle_confirm(FakeKey(pygame.K_DOWN))
+            menu._handle_confirm(FakeKey(pygame.K_RETURN))
             self.assertIn("Torolve: 2", menu.status_message)
             self.assertEqual(os.listdir(archive), [])
+
+    def test_red_on_the_archive_confirmation_keeps_the_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = os.path.join(tmp, "archive")
+            os.makedirs(archive)
+            open(os.path.join(archive, "session_a.zip"), "w").close()
+            menu = self._menu(tmp)
+            menu._clear_log_archive()
+            menu._handle_confirm(FakeKey(pygame.K_ESCAPE))
+            self.assertEqual(len(os.listdir(archive)), 1)
+            self.assertEqual(menu.screen, "diagnostics")
 
     def test_archive_clear_on_empty_archive_says_so(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -218,17 +257,6 @@ class ArchiveAndUploadMenuTests(unittest.TestCase):
             menu._clear_log_archive()
             self.assertIn("ures", menu.status_message)
 
-    def test_expired_confirmation_asks_again(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            archive = os.path.join(tmp, "archive")
-            os.makedirs(archive)
-            open(os.path.join(archive, "session_a.zip"), "w").close()
-            menu = self._menu(tmp)
-            menu._clear_log_archive()
-            menu._archive_confirm_until = 0.0      # lejart a megerositesi ablak
-            menu._clear_log_archive()
-            self.assertIn("MEGEGYSZER", menu.status_message)
-            self.assertEqual(len(os.listdir(archive)), 1)
 
 
 if __name__ == "__main__":
