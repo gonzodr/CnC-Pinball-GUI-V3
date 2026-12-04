@@ -159,20 +159,54 @@ class GLPresenter:
 
 
 def native_display_size(fallback):
-    """A kijelzo nativ meretet adja, vagy a megadott tartalekot."""
+    """A kijelzo nativ meretet adja, vagy a megadott tartalekot.
+
+    Mindket meretet ellenorzi: egy 0 magassagu valasz ervenytelen
+    display-modot adna, es a nulla meretu ablak hibaja csak kesobb,
+    a set_mode()-ban derulne ki."""
     try:
         meretek = pygame.display.get_desktop_sizes()
-        if meretek and meretek[0][0] > 0:
-            return meretek[0]
+        if meretek and meretek[0][0] > 0 and meretek[0][1] > 0:
+            return (int(meretek[0][0]), int(meretek[0][1]))
     except Exception:
         pass
     try:
         info = pygame.display.Info()
         if info.current_w > 0 and info.current_h > 0:
-            return (info.current_w, info.current_h)
+            return (int(info.current_w), int(info.current_h))
     except Exception:
         pass
     return fallback
+
+
+def gl_path_needed():
+    """True, ha a kabinet torott SDL textura-utjan vagyunk (kmsdrm).
+
+    Az SDL a Pi-n magatol valaszt kmsdrm-et, ezert a tenylegesen hasznalt
+    drivert kerdezzuk, nem az SDL_VIDEODRIVER kornyezeti valtozot."""
+    try:
+        return pygame.display.get_driver().lower() == "kmsdrm"
+    except Exception:
+        return False
+
+
+def open_gl_display(canvas_size, smooth=True):
+    """Megnyitja az OPENGL display-t: -> (vaszon, GLPresenter).
+
+    Hibat szandekosan NEM nyel el. A kijelzo visszavetele versenyezhet egy
+    masik processz DRM-master birtoklasaval, es ott az ujraprobalkozas a
+    helyes valasz, nem a visszaeses a sima set_mode()-ra: az ezen a gepen
+    fekete kepet adna. A hivo dontse el, melyiket akarja.
+
+    A set_mode() altal adott felszinre OPENGL modban nem szabad rajzolni,
+    ezert a rajzolas sajat, offscreen vaszonra megy.
+    """
+    pygame.display.set_mode(
+        native_display_size(canvas_size),
+        pygame.OPENGL | pygame.DOUBLEBUF | pygame.FULLSCREEN,
+    )
+    kikuldo = GLPresenter(canvas_size, smooth=smooth)
+    return pygame.Surface(canvas_size), kikuldo
 
 
 def open_display(canvas_size, smooth=True, caption=None, fallback_flags=0):
@@ -203,14 +237,9 @@ def open_display(canvas_size, smooth=True, caption=None, fallback_flags=0):
         except pygame.error:
             pass
 
-    if pygame.display.get_driver().lower() == "kmsdrm":
+    if gl_path_needed():
         try:
-            pygame.display.set_mode(
-                native_display_size(canvas_size),
-                pygame.OPENGL | pygame.DOUBLEBUF | pygame.FULLSCREEN,
-            )
-            kikuldo = GLPresenter(canvas_size, smooth=smooth)
-            vaszon = pygame.Surface(canvas_size)
+            vaszon, kikuldo = open_gl_display(canvas_size, smooth=smooth)
             return vaszon, lambda: kikuldo.present(vaszon)
         except Exception as exc:  # pragma: no cover - csak a kabineten fut
             print("[gl_present] a GLES2 ut nem nyithato (%s), marad a sima "

@@ -26,10 +26,14 @@ import sys
 from particle_settings import ParticleSettingsManager
 try:
     # Csak a kabinet Pi-jen hasznaljuk (kmsdrm); mashol az import is
-    # elmaradhat, ezert nem kotelezo fuggoseg.
-    from gl_present import GLPresenter
+    # elmaradhat, ezert nem kotelezo fuggoseg. UGYANAZ a kod nyitja a
+    # kijelzot, mint a kulon processzben futo kepernyoknek (firmware
+    # update, gitar-chart szerkeszto): ket parhuzamos display-ut volt az,
+    # ami a firmware-frissito kepernyot vakon hagyta a kabineten.
+    from gl_present import gl_path_needed, open_gl_display
 except Exception:  # pragma: no cover - fejlesztoi gepen nincs GLES2
-    GLPresenter = None
+    gl_path_needed = None
+    open_gl_display = None
 from game_modes import (
     ARCADE_MUNCHIES,
     ARCADE_PUFF_N_RIFF,
@@ -714,33 +718,18 @@ class ScoreGUI:
         self._particle_editor_burst = None
         self._particle_editor_next_spawn = None
 
-    def _native_display_size(self):
-        """A kijelzo nativ felbontasa a GL kikuldeshez.
-
-        Ha barmiert nem deritheto ki, a vaszon meretere esunk vissza -
-        az mindig ervenyes mod, csak nem tolti ki a kepernyot."""
-        try:
-            sizes = pygame.display.get_desktop_sizes()
-            if sizes and sizes[0][0] > 0 and sizes[0][1] > 0:
-                return (int(sizes[0][0]), int(sizes[0][1]))
-        except Exception:
-            pass
-        try:
-            info = pygame.display.Info()
-            if info.current_w > 0 and info.current_h > 0:
-                return (int(info.current_w), int(info.current_h))
-        except Exception:
-            pass
-        return (self.SCREEN_W, self.SCREEN_H)
-
     def acquire_display(self):
         if self.active:
             return
 
         pygame.init()
-        # A kijelzo visszavetele VERSENYEZHET az mpv lebontasaval (DRM
-        # master csak egy lehet) - ezert nehany ujraprobalkozast engedunk,
-        # mielott feladnank, kulonben a video vegi atadasnal osszeomlik.
+        # A kijelzo visszavetele VERSENYEZHET egy masik processzel: DRM
+        # master egyszerre csak egy lehet, es a firmware-frissito, a
+        # fenyszerkeszto es a gitar-chart szerkeszto sajat display-t nyit.
+        # Az ebbol valo visszateres nem feltetlenul fejezodott be, amikor
+        # mar visszavennenk a kepet, ezert nehany ujraprobalkozast engedunk.
+        # (Korabban az mpv volt a masik fel; a videok a png sequence-re
+        # valtas ota ugyanebben a processzben futnak.)
         fullscreen_flag = pygame.FULLSCREEN if os.environ.get("SDL_VIDEODRIVER") == "kmsdrm" else 0
         # A kabinet Pi 4-en az SDL sajat textura-utja nem jut ki a kepre
         # (a glClear igen, a texturazott rajzolas nem), ezert ott a vasznat
@@ -751,21 +740,18 @@ class ScoreGUI:
             pygame.display.init()
         except pygame.error:
             pass
-        use_gl = GLPresenter is not None and pygame.display.get_driver().lower() == "kmsdrm"
+        use_gl = open_gl_display is not None and gl_path_needed()
         last_error = None
-        for attempt in range(12):  # ~3 mp - ha addig sem megy, a hivo mpv hard resetet csinal
+        for attempt in range(12):  # ~3 mp, utana RuntimeError (lasd az else agat)
             try:
                 if use_gl:
-                    pygame.display.set_mode(
-                        self._native_display_size(),
-                        pygame.OPENGL | pygame.DOUBLEBUF | pygame.FULLSCREEN,
-                    )
-                    # A set_mode altal adott felszinre OPENGL modban nem
-                    # szabad rajzolni - sajat, offscreen vasznat hasznalunk.
-                    self._presenter = GLPresenter(
+                    # A GL ut hibajat itt NEM nyeljuk el a sima set_mode()
+                    # fele: ezen a gepen az fekete kepet adna, es egy mulo
+                    # DRM-master verseny igy vegleg a torott utra kenyszer-
+                    # itene a GUI-t. Inkabb ujraprobalunk.
+                    self.screen, self._presenter = open_gl_display(
                         (self.SCREEN_W, self.SCREEN_H), smooth=True
                     )
-                    self.screen = pygame.Surface((self.SCREEN_W, self.SCREEN_H))
                 else:
                     self.screen = pygame.display.set_mode(
                         (self.SCREEN_W, self.SCREEN_H), fullscreen_flag
