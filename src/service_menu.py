@@ -691,11 +691,33 @@ class ServiceMenuController:
     def _archive_dir(self):
         return os.path.join(self._log_dir(), "archive")
 
+    def _active_log_names(self):
+        """A naplozas eppen NYITOTT fajljainak neve.
+
+        Ezeket nem szabad "varakozo" naplokent szamolni: a feltolto
+        szkript szandekosan kihagyja oket (kor szerint szur, lasd
+        tools/sync_diagnostic_logs.sh 1. lepes), ugyhogy a menu olyan
+        fajlokat kinalt feltoltesre, amiket sosem vitt volna el. A
+        naplozas elinditasa utan azonnal "2 var" allt a cimkeben.
+        """
+        reader = self.serial_reader
+        if reader is None:
+            return frozenset()
+        nevek = set()
+        utak = [getattr(reader, "sensor_log_path", None)]
+        naplozo = getattr(reader, "session_logger", None)
+        if naplozo is not None and getattr(naplozo, "active", False):
+            utak.append(getattr(naplozo, "path", None))
+        for ut in utak:
+            if ut:
+                nevek.add(os.path.basename(ut))
+        return frozenset(nevek)
+
     @staticmethod
-    def _count_files(directory, suffixes):
+    def _count_files(directory, suffixes, exclude=()):
         try:
             return sum(1 for n in os.listdir(directory)
-                       if n.endswith(suffixes) and
+                       if n.endswith(suffixes) and n not in exclude and
                        os.path.isfile(os.path.join(directory, n)))
         except OSError:
             return 0
@@ -708,7 +730,8 @@ class ServiceMenuController:
         if cached is not None and now - self._file_count_cache_at < self.FILE_COUNT_CACHE_SEC:
             return cached
         counts = (
-            self._count_files(self._log_dir(), (".zip", ".gz", ".csv")),
+            self._count_files(self._log_dir(), (".zip", ".gz", ".csv"),
+                              exclude=self._active_log_names()),
             self._count_files(self._archive_dir(), (".zip", ".gz")),
         )
         self._file_count_cache = counts
