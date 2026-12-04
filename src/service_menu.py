@@ -26,6 +26,7 @@ import pygame
 import arduino_port
 from gui_update import GuiUpdateWorker
 from press_ramp import PressRamp
+from service_sound import ServiceSounds
 from text_entry import TextEntryController
 from wifi_manager import WifiManager, WifiWorker
 
@@ -154,6 +155,10 @@ class ServiceMenuController:
         self.confirm_back_cursor = 0
         self.confirm_cursor = 0
 
+        # A menu hangjai a Pi sajat kimeneten (lasd service_sound.py).
+        # Hiba eseten nemara valt, a menut nem allitja meg.
+        self.sounds = ServiceSounds()
+
         # Szovegbevitel (Thanks nev, WiFi SSID/jelszo). Egyetlen peldany:
         # egyszerre csak egy szoveget irunk, es igy a kepernyo valtasakor
         # nem marad benne elozo allapot.
@@ -193,10 +198,61 @@ class ServiceMenuController:
         self.cursor = 0
         self.status_message = ""
         self._pending_delete_index = None
+        self._play("open")
 
     def _go_main(self):
         self.screen = "main"
         self.cursor = 0
+
+    # --- hangok -------------------------------------------------------
+    #
+    # A navigacios hangok NEM kezzel vannak minden kepernyore kiszorva:
+    # a handle_pygame_events lenyomas elott/utan osszehasonlitja a menu
+    # allapotat, es abbol derul ki, hogy melyebbre leptunk, visszajottunk,
+    # vagy csak sort valtottunk. Igy minden uj kepernyo magatol megszolal,
+    # es nem lehet elfelejteni bekotni.
+
+    # Melyseg a hangokhoz: nagyobb szam = beljebb. A megerosites
+    # szandekosan a legmelyebb, hogy a belepese/kilepese hallhato legyen.
+    SCREEN_DEPTH = {
+        "main": 0,
+        "hiscore_edit": 1, "thanks_edit": 1, "diagnostics": 1,
+        "particle_editor": 1, "minigame_difficulty": 1, "version_info": 1,
+        "updates": 1, "shutdown_confirm": 1,
+        "thanks_add_input": 2, "gui_update": 2, "input_test": 2,
+        "serial_monitor": 2, "light_test": 2, "analog_test": 2, "wifi": 2,
+        "wifi_profile": 3, "wifi_scan": 3, "wifi_add_ssid": 3,
+        "wifi_add_psk": 4,
+        "confirm": 9,
+    }
+
+    def _play(self, event):
+        if self.sounds is not None:
+            self.sounds.play(event)
+        self._sound_played = True
+
+    def _refuse(self, message):
+        """A gep nemet mond: uzenet + hallhato elutasitas. Egy helyen, hogy
+        minden zsakutca ugyanugy szoljon."""
+        self.status_message = message
+        self._play("error")
+
+    def _sound_state(self):
+        return (self.screen, self.cursor, self.confirm_cursor,
+                self.shutdown_cursor)
+
+    def _play_navigation(self, elotte, utana):
+        if self._sound_played:
+            # Egy esemenyre egy hang: ha a muvelet mar megszolalt
+            # (megerosites, hiba, siker), azt ne vagja el a navigacio.
+            return
+        if elotte[0] != utana[0]:
+            melyen_elott = self.SCREEN_DEPTH.get(elotte[0], 1)
+            melyen_utan = self.SCREEN_DEPTH.get(utana[0], 1)
+            self._play("submenu_close" if melyen_utan < melyen_elott
+                       else "submenu_open")
+        elif elotte != utana:
+            self._play("move")
 
     # --- esemeny feldolgozas ---
 
@@ -223,9 +279,25 @@ class ServiceMenuController:
         self.cursor = idx
         self._activate_main_item()
 
+    def _release_sound_device(self):
+        """Visszaadja a hangeszkozt: a videokat az mpv jatssza, a kulso
+        appok (firmware updater, light editor, guitar editor, raspi-config)
+        pedig sajat folyamatkent indulnak. A kovetkezo belepes ujra elinditja."""
+        if self.sounds is not None:
+            self.sounds.release()
+
+    # Azok a fomenu-pontok, amelyek atadjak a gepet valami masnak - ezek
+    # elott el kell engedni a hangeszkozt.
+    HANDS_OVER_THE_MACHINE = frozenset((
+        "exit", "firmware_update", "light_editor", "guitar_chart_editor",
+        "raspi_config", "shutdown_confirm",
+    ))
+
     def _activate_main_item(self):
         """A kurzoron allo fomenu-pont vegrehajtasa (Enter es F-gomb kozos utja)."""
         target, _ = self.MAIN_ITEMS[self.cursor]
+        if target in self.HANDS_OVER_THE_MACHINE and target != "shutdown_confirm":
+            self._release_sound_device()
         if target == "exit":
             self.should_exit = True
         elif target == "firmware_update":
@@ -259,11 +331,17 @@ class ServiceMenuController:
             self.status_message = ""
             # F-gombok a menu BARMELY kepernyojerol mukodnek
             if event.key in self.FKEYS:
+                elotte = self._sound_state()
+                self._sound_played = False
                 self.handle_fkey(event.key)
+                self._play_navigation(elotte, self._sound_state())
                 continue
             handler = getattr(self, f"_handle_{self.screen}", None)
             if handler:
+                elotte = self._sound_state()
+                self._sound_played = False
                 handler(event)
+                self._play_navigation(elotte, self._sound_state())
 
     # Azok a kepernyok, ahol a flipperek BAL/JOBB-ot jelentenek - ertek
     # allitasat vagy kerek forgatasat -, nem fel/le navigaciot. Minden ilyen
@@ -311,6 +389,7 @@ class ServiceMenuController:
         elif event.key == pygame.K_RETURN:
             self._activate_main_item()
         elif event.key == pygame.K_ESCAPE:
+            self._release_sound_device()
             self.should_exit = True
 
     def _handle_diagnostics(self, event):
@@ -334,6 +413,7 @@ class ServiceMenuController:
         elif event.key == pygame.K_RETURN:
             target, _ = self.UPDATE_ITEMS[self.cursor]
             if target == "firmware_update":
+                self._release_sound_device()
                 self.should_launch_firmware_update = True
             elif target == "find_arduino":
                 self._handle_find_arduino()
@@ -405,6 +485,7 @@ class ServiceMenuController:
         metodus = self.CONFIRM_ACTIONS.get(self.confirm_action)
         self._close_confirm()
         if metodus:
+            self._play("confirm")
             getattr(self, metodus)()
 
     def _close_confirm(self):
@@ -489,7 +570,7 @@ class ServiceMenuController:
             self.wifi_error = "A WiFi kezelo nem erheto el."
             return False
         if not self.wifi_worker.start(cimke, fuggveny):
-            self.status_message = "Mar fut egy WiFi muvelet: %s" % self.wifi_busy_label
+            self._refuse("Mar fut egy WiFi muvelet: %s" % self.wifi_busy_label)
             return False
         self.wifi_busy_label = cimke
         return True
@@ -520,10 +601,13 @@ class ServiceMenuController:
         self.wifi_busy_label = ""
         if hiba:
             self.wifi_error = hiba
+            self._play("error")
             return
         if not isinstance(ertek, dict):
             return
         self.wifi_error = ertek.get("hiba", "")
+        if self.wifi_error:
+            self._play("error")
         if "status" in ertek:
             self.wifi_status = ertek["status"]
         if "profiles" in ertek:
@@ -531,8 +615,13 @@ class ServiceMenuController:
             self.cursor = min(self.cursor, max(0, len(self.get_wifi_items()) - 1))
         if "networks" in ertek:
             self.wifi_networks = ertek["networks"]
+            if not self.wifi_error:
+                self._play("wifi_scan_done")
         if ertek.get("uzenet"):
             self.status_message = ertek["uzenet"]
+            self._play("wifi_connected"
+                       if ertek["uzenet"].startswith("Kapcsolodva")
+                       else "success")
         if ertek.get("frissits"):
             self._wifi_refresh()
 
@@ -648,7 +737,7 @@ class ServiceMenuController:
         if adat is None:
             return
         if adat.get("aktiv"):
-            self.status_message = "Mar ezen a halozaton vagy."
+            self._refuse("Mar ezen a halozaton vagy.")
             return
         nev = adat.get("nev", "")
 
@@ -664,7 +753,7 @@ class ServiceMenuController:
         if adat is None:
             return
         if not adat.get("tartos"):
-            self.status_message = "Ezt a netplan generalja - a prioritasa nem mentheto."
+            self._refuse("Ezt a netplan generalja - a prioritasa nem mentheto.")
             return
         nev = adat.get("nev", "")
         preferalt = adat.get("prioritas", 0) >= 200
@@ -687,10 +776,10 @@ class ServiceMenuController:
         if adat is None:
             return
         if adat.get("aktiv"):
-            self.status_message = "Ez az eppen hasznalt halozat - elobb valts masikra."
+            self._refuse("Ez az eppen hasznalt halozat - elobb valts masikra.")
             return
         if not adat.get("tartos"):
-            self.status_message = "Ezt a netplan generalja, innen nem torolheto."
+            self._refuse("Ezt a netplan generalja, innen nem torolheto.")
             return
         nev = adat.get("nev", "")
         self.wifi_profile_name = nev
@@ -739,7 +828,7 @@ class ServiceMenuController:
         # A WPA-PSK rovidebb jelszot nem fogad el; jobb itt megfogni, mint
         # az nmcli hibajaval szembesulni a halozat felvetele kozben.
         if jelszo and len(jelszo) < 8:
-            self.status_message = "A WPA jelszo legalabb 8 karakter."
+            self._refuse("A WPA jelszo legalabb 8 karakter.")
             return
 
         def munka():
@@ -828,6 +917,11 @@ class ServiceMenuController:
     # A szovegbeviteli kerek: a rampakkal ellentetben ez allapotmentes
     # inditasig, ezert osztalyszinten is adhato alapertek.
     text_entry = None
+    # A tesztek object.__new__-val keszitenek peldanyt: hang nelkul is
+    # mukodnie kell, ezert osztalyszinten None - a _play() ilyenkor nem
+    # szolal meg, de nem is hibazik.
+    sounds = None
+    _sound_played = False
     confirm_action = ""
     confirm_question = ""
     confirm_detail = ""
@@ -835,6 +929,8 @@ class ServiceMenuController:
     confirm_back = "main"
     confirm_back_cursor = 0
     confirm_cursor = 0
+    # A hang-allapot ezt is olvassa minden esemenynel, ezert itt is kell.
+    shutdown_cursor = 0
     _file_count_cache_at = 0.0
 
     # A menu minden kepkockan ujrarajzolodik, es a cimkekben benne van a
@@ -1019,7 +1115,7 @@ class ServiceMenuController:
         statuszsorban elrejtett masodik lepeskent."""
         count = self._archive_count()
         if count == 0:
-            self.status_message = "Az archivum ures"
+            self._refuse("Az archivum ures")
             return
         self._ask_confirm("log_archive_clear",
                           "Torlod a %d archivalt naplot?" % count,
@@ -1229,6 +1325,7 @@ class ServiceMenuController:
         idx = self.cursor
         if not self.analog_thresholds or not 0 <= idx < len(self.analog_thresholds):
             return
+        self._play("tick")
         if step == 1:
             self._adjust_analog_threshold(direction)
             return
@@ -1485,6 +1582,7 @@ class ServiceMenuController:
             irany = -1 if event.key == pygame.K_LEFT else 1
             lepes = self._wheel_ramp_obj().step(irany, time.monotonic())
             self.text_entry.move(irany * lepes)
+            self._play("tick")
             return
         self._wheel_ramp_obj().reset()
         if event.key == pygame.K_RETURN:
@@ -1496,7 +1594,7 @@ class ServiceMenuController:
                 if not self._commit_text_entry():
                     self.text_entry.reopen()
             elif self.text_entry.message:
-                self.status_message = self.text_entry.message
+                self._refuse(self.text_entry.message)
             return
         if event.key == pygame.K_BACKSPACE:
             self.text_entry.backspace()
@@ -1504,7 +1602,7 @@ class ServiceMenuController:
         betu = getattr(event, "unicode", "")
         if betu and betu.isprintable():
             if not self.text_entry.type_char(betu):
-                self.status_message = self.text_entry.message
+                self._refuse(self.text_entry.message)
 
     _handle_thanks_add_input = _handle_text_entry
     _handle_wifi_add_ssid = _handle_text_entry
@@ -1538,7 +1636,7 @@ class ServiceMenuController:
             return True
         if self.screen == "wifi_add_ssid":
             if not szoveg.strip():
-                self.status_message = "Az SSID nem lehet ures."
+                self._refuse("Az SSID nem lehet ures.")
                 return False
             self.wifi_add_ssid = szoveg.strip()
             self._begin_text_entry("wifi_add_psk")
@@ -1591,6 +1689,7 @@ class ServiceMenuController:
             if self.cursor != reset_row:
                 irany = -1 if event.key == pygame.K_LEFT else +1
                 self.particle_settings.adjust(keys[self.cursor], irany)
+                self._play("tick")
         elif event.key == pygame.K_RETURN and self.cursor == reset_row:
             self._ask_confirm(
                 "particle_reset",
@@ -1627,6 +1726,7 @@ class ServiceMenuController:
                 self.status_message = (
                     f"{self.minigame_settings.difficulty_label(game_id)} elmentve"
                 )
+                self._play("tick")
         elif event.key == pygame.K_RETURN and self.cursor == reset_row:
             self._ask_confirm(
                 "minigame_reset",
