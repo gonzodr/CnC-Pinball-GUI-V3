@@ -3411,6 +3411,59 @@ class ScoreGUI:
         surf = self.font_service_item.render(prefix + text, True, color)
         self.screen.blit(surf, (30, y))
 
+    # --- Ablakozott listak ---------------------------------------------
+    #
+    # A vaszon 640x480: a lista 80-nal kezdodik, es 390 alatt mar a
+    # statuszsor (398), a hint (428) es a gomb-legenda (460) all. Ablakozas
+    # nelkul egy hosszabb lista egyszeruen beleir ezekbe, a kurzor pedig
+    # elsetal olyan sorra, amit nem is latni - egy panelhazi WiFi-szkenbol
+    # konnyen jon 20+ halozat. A fomenu 12 eleme is epp a hatarra er.
+    LIST_TOP_Y = 80
+    LIST_LINE_H = 28
+    LIST_BOTTOM_Y = 390
+
+    def _list_rows(self, top_y=None, line_h=None):
+        """Hany sor fer el a cim es a statusz/hint sav kozott."""
+        top = self.LIST_TOP_Y if top_y is None else top_y
+        magassag = self.LIST_LINE_H if line_h is None else line_h
+        return max(1, (self.LIST_BOTTOM_Y - top) // magassag)
+
+    @staticmethod
+    def list_window(count, cursor, rows):
+        """Az ablak elso elemenek indexe.
+
+        A kurzort kozepen tartja, de a lista ket vegen nem hagy ures
+        helyet: igy a legelso es legutolso elem a sajat helyen latszik,
+        nem a kepernyo kozepere kuszva.
+        """
+        if count <= rows:
+            return 0
+        return max(0, min(cursor - rows // 2, count - rows))
+
+    def _draw_service_list(self, labels, cursor, top_y=None, line_h=None,
+                           rows=None):
+        """Szoveges lista ablakozva, a vegen helyzetjelzovel.
+
+        A helyzetjelzo csak akkor jelenik meg, ha tenyleg nem fer ki
+        minden - kulonben csak zajt adna a rovid listakhoz.
+        """
+        top = self.LIST_TOP_Y if top_y is None else top_y
+        magassag = self.LIST_LINE_H if line_h is None else line_h
+        darab = len(labels)
+        sorok = self._list_rows(top, magassag) if rows is None else rows
+        jelzo = darab > sorok
+        if jelzo:
+            # A helyzetjelzonek sajat sor kell, kulonben a statuszsorba ir.
+            sorok = max(1, sorok - 1)
+        kezdet = self.list_window(darab, cursor, sorok)
+        for i in range(kezdet, min(darab, kezdet + sorok)):
+            self._draw_service_line(labels[i], top + (i - kezdet) * magassag,
+                                    i == cursor)
+        if jelzo:
+            self._draw_service_line(
+                "-- %d / %d --" % (cursor + 1, darab),
+                top + sorok * magassag, False)
+
     # A szovegbeviteli kerek szelessege. Paratlan, hogy a kijelolt token
     # pontosan kozepen alljon, es annyi, amennyi 640 px-en meg olvashato.
     TEXT_WHEEL_SPAN = 11
@@ -3491,14 +3544,16 @@ class ScoreGUI:
         hint = ""
 
         if controller.screen == "main":
-            for i, (_, label) in enumerate(controller.MAIN_ITEMS):
-                self._draw_service_line(label, y + i * line_h, i == controller.cursor)
+            self._draw_service_list(
+                [cimke for _cel, cimke in controller.MAIN_ITEMS],
+                controller.cursor, y, line_h)
             hint = ("Fel/Le: sor   Zold: kivalaszt   Piros: kilepes   "
                     "(billentyuzeten F1-F12 is)")
 
         elif controller.screen == "updates":
-            for i, (_, label) in enumerate(controller.UPDATE_ITEMS):
-                self._draw_service_line(label, y + i * line_h, i == controller.cursor)
+            self._draw_service_list(
+                [cimke for _cel, cimke in controller.UPDATE_ITEMS],
+                controller.cursor, y, line_h)
             hint = "Fel/Le: sor   Zold: inditas   Piros: vissza"
 
         elif controller.screen == "gui_update":
@@ -3527,10 +3582,23 @@ class ScoreGUI:
             hint = "Fel/Le: valasztas   Zold: megerosites   Piros: megse"
 
         elif controller.screen == "hiscore_edit":
-            for i, entry in enumerate(controller.score_manager.scores):
+            # Ket hasabos sorok (nev balra, pontszam jobbra), ezert itt
+            # kezzel ablakozunk - a torles-sor az ablak resze, kulonben
+            # legorgetve elerhetetlen lenne.
+            scores = controller.score_manager.scores
+            reset_index = len(scores)
+            darab = reset_index + 1
+            sorok = self._list_rows(y, line_h)
+            kezdet = self.list_window(darab, controller.cursor, sorok)
+            for i in range(kezdet, min(darab, kezdet + sorok)):
                 selected = i == controller.cursor
+                row_y = y + (i - kezdet) * line_h
+                if i == reset_index:
+                    self._draw_service_line("OSSZES HISCORE TORLESE",
+                                            row_y, selected)
+                    continue
+                entry = scores[i]
                 color = (255, 230, 90) if selected else (220, 220, 225)
-                row_y = y + i * line_h
                 left_surf = self.font_service_item.render(
                     f"{'> ' if selected else '  '}{i + 1:2d}.  {entry['name']:<4}", True, color
                 )
@@ -3538,12 +3606,6 @@ class ScoreGUI:
                 score_surf = self.font_service_item.render(f"{entry['score']:,}", True, color)
                 score_rect = score_surf.get_rect(right=self.SCREEN_W - 30, top=row_y)
                 self.screen.blit(score_surf, score_rect)
-            reset_index = len(controller.score_manager.scores)
-            self._draw_service_line(
-                "OSSZES HISCORE TORLESE",
-                y + reset_index * line_h,
-                controller.cursor == reset_index,
-            )
             hint = "Fel/Le: sor   Zold: torles   Piros: vissza"
 
         elif controller.screen == "confirm":
@@ -3558,12 +3620,12 @@ class ScoreGUI:
             names = controller.thanks_manager.names
             if not names:
                 self._draw_service_line("(nincs meg nev)", y, False)
-            for i, name in enumerate(names):
-                self._draw_service_line(f"{i + 1}. {name}", y + i * line_h, i == controller.cursor)
-            add_row = controller.thanks_rows() - 1
-            self._draw_service_line(">> UJ NEV FELVETELE",
-                                    y + (add_row + 1) * line_h,
-                                    controller.cursor == add_row)
+            # A felvetel-sor a lista resze: igy a sok nev vegere gorgetve
+            # is elerheto marad.
+            sorok = ["%d. %s" % (i + 1, nev) for i, nev in enumerate(names)]
+            sorok.append(">> UJ NEV FELVETELE")
+            self._draw_service_list(sorok, controller.cursor,
+                                    y if names else y + line_h, line_h)
             hint = "Fel/Le: sor   Zold: felvetel / torles   Piros: vissza"
 
         elif controller.screen == "thanks_add_input":
@@ -3701,8 +3763,9 @@ class ScoreGUI:
                     "Zold: kov.sor / muvelet   Piros: vissza")
 
         elif controller.screen == "diagnostics":
-            for i, (_, label) in enumerate(controller.get_diagnostic_items()):
-                self._draw_service_line(label, y + i * line_h, i == controller.cursor)
+            self._draw_service_list(
+                [cimke for _cel, cimke in controller.get_diagnostic_items()],
+                controller.cursor, y, line_h)
             hint = "Fel/Le: sor   Zold: kivalaszt / ON-OFF   Piros: vissza"
 
         elif controller.screen == "analog_test":
@@ -3771,9 +3834,10 @@ class ScoreGUI:
                 self._draw_service_line("(nincs effekt - az effect_data.h nem talalhato vagy ures)", y, False)
                 self._draw_service_line("A Pi-n a ~/CnC_firmware4/effect_data.h-bol olvassuk.", y + line_h * 2, False)
             else:
-                for i, (eid, name) in enumerate(effects):
-                    selected = i == controller.cursor
-                    self._draw_service_line(f"ID {eid:<3} {name}", y + i * line_h, selected)
+                # Az effekt-tabla hosszat a firmware adja: lehet 30+ is.
+                self._draw_service_list(
+                    ["ID %-3s %s" % (eid, nev) for eid, nev in effects],
+                    controller.cursor, y, line_h)
             hint = ("Bal/Jobb: valt effekt   "
                     "Piros: stop + vissza a diagnosztikaba")
 
@@ -3805,11 +3869,17 @@ class ScoreGUI:
             if not elemek:
                 self._draw_service_line("(nincs adat - valaszd az Allapot frissitese pontot)",
                                         lista_y, False)
-            for i, (_, label, _) in enumerate(elemek):
-                self._draw_service_line(label, lista_y + i * line_h, i == controller.cursor)
+            # A hibasor helyet elore lefoglaljuk, kulonben a lista alja ala
+            # csuszna, es a ketto egymasra irna.
+            sorok = self._list_rows(lista_y, line_h)
+            if controller.wifi_error:
+                sorok = max(1, sorok - 1)
+            self._draw_service_list([cimke for _f, cimke, _a in elemek],
+                                    controller.cursor, lista_y, line_h,
+                                    rows=sorok)
             if controller.wifi_error:
                 self._draw_service_line("HIBA: " + controller.wifi_error[:70],
-                                        lista_y + (len(elemek) + 1) * line_h, False)
+                                        self.LIST_BOTTOM_Y - line_h, False)
             hint = ("Fel/Le: sor   Zold: halozat muveletei / "
                     "kivalasztas   Piros: vissza")
 
@@ -3826,12 +3896,17 @@ class ScoreGUI:
                 self._draw_service_line("... %s" % controller.wifi_busy_label, y, False)
             elif not controller.wifi_networks:
                 self._draw_service_line("(nem talaltunk halozatot)", y, False)
-            for i, halo in enumerate(controller.wifi_networks[:14]):
-                cimke = "%-28s %3s%%  %s" % (
-                    str(halo.get("ssid", ""))[:28], halo.get("jel", "?"),
-                    halo.get("biztonsag", ""),
-                )
-                self._draw_service_line(cimke, y + (i + 1) * line_h, i == controller.cursor)
+            # Korabban csak az elso 14 halozat kerult kirajzolasra, a
+            # kurzor viszont a teljes listan jart: egy panelhazban a
+            # kurzor elsetalt olyan sorra, amit nem is latni, es a zold
+            # gomb egy lathatatlan halozatot valasztott ki. A 14 sor
+            # raadasul mar a hint-sorra es a gomb-legendara irt.
+            self._draw_service_list(
+                ["%-28s %3s%%  %s" % (str(halo.get("ssid", ""))[:28],
+                                      halo.get("jel", "?"),
+                                      halo.get("biztonsag", ""))
+                 for halo in controller.wifi_networks],
+                controller.cursor, y + line_h, line_h)
             hint = "Fel/Le: halozat   Zold: ezt veszem fel   Piros: vissza"
 
         elif controller.screen == "wifi_add_ssid":

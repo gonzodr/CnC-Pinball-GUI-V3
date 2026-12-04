@@ -36,6 +36,16 @@ class BabuGUI(object):
     _draw_text_wheel = ScoreGUI._draw_text_wheel
     _draw_text_entry_screen = ScoreGUI._draw_text_entry_screen
 
+    # Az ablakozott listak is az IGAZI metodusokkal rajzolodnak.
+    LIST_TOP_Y = ScoreGUI.LIST_TOP_Y
+    LIST_LINE_H = ScoreGUI.LIST_LINE_H
+    LIST_BOTTOM_Y = ScoreGUI.LIST_BOTTOM_Y
+    _list_rows = ScoreGUI._list_rows
+    # staticmethod-kent kell visszatenni: a sima fuggveny az
+    # osztalytestben metodussa valna, es megkapna a self-et is.
+    list_window = staticmethod(ScoreGUI.list_window)
+    _draw_service_list = ScoreGUI._draw_service_list
+
     def __init__(self):
         self.active = True
         self.screen = pygame.Surface((self.SCREEN_W, self.SCREEN_H))
