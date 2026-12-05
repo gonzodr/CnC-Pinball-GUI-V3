@@ -99,7 +99,10 @@ class ProtocolParserTests(unittest.TestCase):
         self.assertEqual(parse_line("MG_ACK,42"), GameEvent("MUNCHIES_ACK", (42,)))
 
     def test_bad_mask_and_unknown_mg_message_are_not_video_triggers(self):
-        self.assertIsNone(parse_line("MG_INPUT,42,1,8"))
+        # A 0x08 (START) a Puff dallistaja ota ervenyes bit; a 16 mar nem.
+        self.assertEqual(parse_line("MG_INPUT,42,1,8"),
+                         GameEvent("MUNCHIES_INPUT", (42, 1, 8)))
+        self.assertIsNone(parse_line("MG_INPUT,42,1,16"))
         self.assertIsNone(parse_line("MG_INPUT,0,1,1"))
         self.assertIsNone(parse_line("MG_INPUT,42,65536,1"))
         self.assertIsNone(parse_line("MG_START,65536"))

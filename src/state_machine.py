@@ -247,7 +247,7 @@ class StateMachine:
         self.harleycaster_player_results = {}
         self.highscore_new_index = None
         self._harleycaster_competition_locked = False
-        self._harleycaster_lobby_hardware_mask = 0
+        self._harleycaster_lobby_hardware_mask = None
         self._harleycaster_lobby_audio = HarleycasterLobbyAudio()
         self._puff_loading_started_at = 0.0
         self._puff_loading_presented = False
@@ -661,6 +661,13 @@ class StateMachine:
             if self.state == AppState.HARLEYCASTER_LOBBY:
                 previous = self._harleycaster_lobby_hardware_mask
                 self._harleycaster_lobby_hardware_mask = mask
+                if previous is None:
+                    # A firmware a lobby alatt is 50 ms-onkent ujrakuldi
+                    # az allapotot, ezert az elso csomag nem gombnyomas,
+                    # hanem a kiindulasi allapot. Egy a lobby nyitasakor
+                    # mar lenyomva tartott flipper igy nem leptet egyet
+                    # magatol a dallistan.
+                    return
                 rising = mask & ~previous
                 if rising & 0x01:
                     self._navigate_harleycaster_lobby(-1)
@@ -668,6 +675,8 @@ class StateMachine:
                     self._navigate_harleycaster_lobby(1)
                 if rising & 0x04:
                     self._toggle_harleycaster_lobby_focus()
+                if rising & 0x08:
+                    self._confirm_harleycaster_lobby()
                 return
             if self.state != AppState.MINIGAME or self.minigame is None:
                 return
@@ -1387,7 +1396,7 @@ class StateMachine:
         self.harleycaster_lobby_difficulty = self.minigame_settings.get_difficulty(
             "harleycaster_solo"
         )
-        self._harleycaster_lobby_hardware_mask = 0
+        self._harleycaster_lobby_hardware_mask = None
         song = self.harleycaster_current_song
         self.harleycaster_selected_chart = song.chart_path if song else None
         self.state = AppState.HARLEYCASTER_LOBBY

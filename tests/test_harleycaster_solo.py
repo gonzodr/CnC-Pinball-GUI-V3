@@ -170,6 +170,12 @@ class HarleycasterSoloTests(unittest.TestCase):
             game.set_hardware_input(0)
             game.set_hardware_input(0x02)
             self.assertEqual(game.hits, 3)
+            # A START bit (0x08) a Puff dallistajat kezeli; a dalban
+            # nem lehet sem talalat, sem elgepelt savnyomas belole.
+            game.song_time = 1.5
+            game.set_hardware_input(0x08)
+            self.assertEqual(game.hits, 3)
+            self.assertEqual(game.misses, 0)
 
     def test_normal_chart_thins_close_attacks_and_hit_sets_visible_flash(self):
         with tempfile.TemporaryDirectory() as directory:

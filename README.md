@@ -301,6 +301,13 @@ A firmware legfeljebb 90 másodpercet enged betölteni, kapcsolat nélkül 10
 másodperc után megszakít; játékban a watchdog 5 másodperc, az abszolút limit
 230 másodperc. Puff alatt nem fut a golyókezelés, minden játéktekercs LOW.
 
+A dallista kivalasztasa is a `MG_INPUT` folyamon megy: a firmware mar a
+`MG_READY` elott kuldi a gombokat, kulonben a kabinetrol egyaltalan nem
+lehetne dalt valasztani. Itt negy gomb kell, ezert a mask egy negyedik
+bitet kap: bit3 = START (valaszt). Ez a bit csak a Puff lobbyban jelenik
+meg; a minijatekok maguk 0x07-re maszkolnak. A lobby elso csomagja csak
+kiindulasi allapot, igy egy mar lenyomva tartott gomb nem leptet magatol.
+
 A pontot `MG_DONE,sid,score` adja át, ACK és idempotens újraküldés védi a
 dupla pontozástól. A közös Arcade koordinátor játékosonként egy menetet
 indít; a `MUNCHIES_PLAYER/RESULT/FINISH` üzenetnevek Puffnál is ezt a közös

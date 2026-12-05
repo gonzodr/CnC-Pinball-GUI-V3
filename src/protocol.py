@@ -246,10 +246,12 @@ def parse_line(line: str) -> Optional[GameEvent]:
         elif cmd == "MG_INPUT" and len(parts) == 4:
             # MG_INPUT,<session>,<sequence>,<bitmask>
             # bit0 = bal flipper, bit1 = jobb flipper, bit2 = kilovo/sugar
+            # bit3 = START, csak a Puff dallistajan (a jatekok 0x07-re
+            # maszkolnak, igy rajuk nincs hatasa)
             session, sequence, mask = map(int, parts[1:4])
             if not 1 <= session <= 0xFFFF or not 0 <= sequence <= 0xFFFF:
                 return None
-            if not 0 <= mask <= 7:
+            if not 0 <= mask <= 15:
                 return None
             return GameEvent("MUNCHIES_INPUT", (
                 session, sequence, mask

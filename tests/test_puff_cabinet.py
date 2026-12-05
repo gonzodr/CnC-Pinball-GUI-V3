@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from game_modes import GAME_ARCADE, ARCADE_PUFF_N_RIFF
@@ -138,6 +138,72 @@ class PuffCabinetTests(unittest.TestCase):
             self.state.handle_event(GameEvent("START"))
         self.assertEqual(self.state.state, AppState.HARLEYCASTER_GAME_LOADING)
         self.assertEqual(self.state.harleycaster_selected_chart, selected_chart)
+
+    def open_lobby(self, sid=7):
+        self.state.handle_event(parse_line(f"GUITAR_SOLO_START,{sid}"))
+        self.state.mark_puff_loading_presented()
+        self.state._puff_loading_started_at -= 2
+        self.state.tick()
+        self.assertEqual(self.state.state, AppState.HARLEYCASTER_LOBBY)
+        # A lobby hangja kulon, sajat tesztekkel fedett resz; itt csak utban
+        # van, mert minden lepes elonezetet kerne a hangeszkoztol.
+        self.state._harleycaster_lobby_audio = MagicMock()
+
+    def press(self, mask, session=7):
+        """Egy gombnyomas es a felengedese, ahogy a firmware kuldi."""
+        self._seq = getattr(self, "_seq", 0) + 2
+        self.state.handle_event(parse_line(
+            f"MG_INPUT,{session},{self._seq - 1},{mask}"))
+        self.state.handle_event(parse_line(
+            f"MG_INPUT,{session},{self._seq},0"))
+
+    def test_the_whole_lobby_is_reachable_from_the_cabinet_before_ready(self):
+        # A MG_INPUT folyam a lobby EGYETLEN bemenete: a firmware itt meg
+        # nem kapott MG_READY-t, es gameplay-esemenyeket (FLIPPER_LEFT,
+        # START) sem kuld. Enelkul a jatekos a dallistan ragad.
+        self.open_lobby()
+        self.press(0)  # az elso csomag csak kiindulasi allapot
+        first = self.state.harleycaster_song_index
+        self.press(0x02)
+        self.assertNotEqual(self.state.harleycaster_song_index, first)
+        self.press(0x01)
+        self.assertEqual(self.state.harleycaster_song_index, first)
+        self.press(0x02)
+        chosen = self.state.harleycaster_current_song.chart_path
+        self.press(0x08)  # START: dal elfogadva
+        self.assertEqual(self.state.harleycaster_lobby_view, "difficulty")
+        self.press(0x04)  # kilovo: vissza a dallistara
+        self.assertEqual(self.state.harleycaster_lobby_view, "songs")
+        self.press(0x08)
+        easier = self.state.harleycaster_lobby_difficulty
+        self.press(0x02)
+        self.assertEqual(self.state.harleycaster_lobby_difficulty,
+                         min(3, easier + 1))
+        self.press(0x08)  # START: nehezseg elfogadva, indulhat a betoltes
+        self.assertEqual(self.state.state, AppState.HARLEYCASTER_GAME_LOADING)
+        self.assertEqual(self.state.harleycaster_selected_chart, chosen)
+
+    def test_a_button_held_as_the_lobby_opens_does_not_move_the_list(self):
+        # Egy gomb, nem ketto: ket flipper egyszerre -1 es +1 lepest ad, ami
+        # kiejti egymast, es a teszt a hianyzo vedelmet sem venne eszre.
+        self.open_lobby()
+        index = self.state.harleycaster_song_index
+        self.state.handle_event(parse_line("MG_INPUT,7,1,1"))
+        self.assertEqual(self.state.harleycaster_song_index, index)
+        self.state.handle_event(parse_line("MG_INPUT,7,2,1"))
+        self.assertEqual(self.state.harleycaster_song_index, index)
+        self.state.handle_event(parse_line("MG_INPUT,7,3,0"))
+        self.assertEqual(self.state.harleycaster_song_index, index)
+        self.state.handle_event(parse_line("MG_INPUT,7,4,1"))
+        self.assertNotEqual(self.state.harleycaster_song_index, index)
+
+    def test_the_parser_accepts_the_start_bit_and_the_game_ignores_it(self):
+        self.assertEqual(parse_line("MG_INPUT,7,1,15"),
+                         GameEvent("MUNCHIES_INPUT", (7, 1, 15)))
+        self.assertIsNone(parse_line("MG_INPUT,7,1,16"))
+        self.load()
+        self.state.handle_event(parse_line("MG_INPUT,7,1,9"))
+        self.assertEqual(self.game.masks, [9])
 
     def test_loading_heartbeat_and_duplicate_start_do_not_ack_early(self):
         self.state.handle_event(parse_line("GUITAR_SOLO_START,7"))
