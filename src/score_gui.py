@@ -3658,8 +3658,7 @@ class ScoreGUI:
             worker = controller.gui_update_worker
             if worker is None:
                 lines = ["GUI letoltes a Git repobol (csak fast-forward).",
-                         "A helyi kod/asset modositasokat nem irjuk felul.",
-                         "Enter / zold: frissites inditasa."]
+                         "A helyi kod/asset modositasokat nem irjuk felul."]
                 hint = ""
             else:
                 lines = worker.get_lines()[-10:]

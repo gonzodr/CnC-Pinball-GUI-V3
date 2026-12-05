@@ -267,8 +267,13 @@ class ServiceMenuController:
             munkas = self.gui_update_worker
             if munkas is None:
                 zold = "FRISSITES"
-            elif munkas.done and munkas.success:
+            elif not munkas.done:
+                zold = None
+            elif munkas.success:
                 zold = "GUI UJRAINDITAS"
+            elif munkas.blocked:
+                # Ez a kiut a piszkos munkafabol; a megerosites kovetkezik.
+                zold = "ELDOBAS + FRISSITES"
             else:
                 zold = None
         return (piros, zold, flipper)
@@ -463,9 +468,12 @@ class ServiceMenuController:
         for event in pygame_events:
             if event.type != pygame.KEYDOWN:
                 continue
-            if (getattr(self, "gui_update_worker", None) is not None
+            if (event.key != pygame.K_ESCAPE
+                    and getattr(self, "gui_update_worker", None) is not None
                     and not self.gui_update_worker.done):
-                # Ne induljon masik updater, amig a Git dolgozik.
+                # Ne induljon masik updater, amig a Git dolgozik - de a
+                # piros gomb maradjon elo: egy lassu halozaton a fetch
+                # percekig tarthat, es addig a menu nem lehet nema.
                 continue
             self.status_message = ""
             # F-gombok a menu BARMELY kepernyojerol mukodnek
@@ -568,11 +576,42 @@ class ServiceMenuController:
             self.screen = "updates"
             self.cursor = 0
         elif event.key == pygame.K_RETURN:
-            if self.gui_update_worker is None:
-                self.gui_update_worker = GuiUpdateWorker()
-                self.gui_update_worker.start()
-            elif self.gui_update_worker.done and self.gui_update_worker.success:
+            munkas = self.gui_update_worker
+            if munkas is None:
+                self._start_gui_update()
+            elif not munkas.done:
+                return
+            elif munkas.success:
                 self.should_restart_gui = True
+            elif munkas.blocked:
+                self._ask_gui_update_force()
+
+    def _start_gui_update(self, force=False):
+        self.gui_update_worker = GuiUpdateWorker(force=force)
+        self.gui_update_worker.start()
+
+    def _ask_gui_update_force(self):
+        """A kiut a piszkos munkafabol, megerositessel.
+
+        A gep elott allva eddig csak a piros gomb maradt, vagyis a GUI-t
+        nem lehetett frissiteni anelkul, hogy valaki billentyuzettel
+        odamenjen. Az eldobas visszafordithatatlan, ezert ugyanaz a
+        megerosito forma, mint minden mas ilyennel - es a munkas ELOBB
+        elmenti a fajlokat.
+        """
+        munkas = self.gui_update_worker
+        darab = len(munkas.blockers) if munkas is not None else 0
+        self._ask_confirm(
+            "gui_update_force",
+            "Eldobod a helyi modositasokat, es frissitesz?",
+            "Igen, eldobas es frissites",
+            "gui_update",
+            detail="%d fajl. Eldobas elott mindet elmentjuk ide: %s"
+                   % (darab, munkas.backup_root if munkas is not None else ""),
+        )
+
+    def _do_gui_update_force(self):
+        self._start_gui_update(force=True)
 
     # --- Megerosito kepernyo -------------------------------------------
     #
@@ -592,6 +631,7 @@ class ServiceMenuController:
         "thanks_delete": "_do_thanks_delete",
         "wifi_forget": "_do_wifi_forget",
         "log_archive_clear": "_do_clear_log_archive",
+        "gui_update_force": "_do_gui_update_force",
         "particle_reset": "_do_particle_reset",
         "minigame_reset": "_do_minigame_reset",
     }

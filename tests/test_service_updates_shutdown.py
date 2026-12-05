@@ -69,7 +69,8 @@ class ServiceSystemMenuTests(unittest.TestCase):
         menu.handle_cabinet_input("SERVICE_BACK")
         self.assertEqual(menu.screen, "gui_update")
         self.assertIsNone(menu.gui_update_worker)
-        worker = SimpleNamespace(done=False, success=False, start=Mock())
+        worker = SimpleNamespace(done=False, success=False, blocked=False,
+                                 blockers=[], start=Mock())
         with patch("service_menu.GuiUpdateWorker", return_value=worker):
             menu.handle_cabinet_input("SERVICE_BACK")
         worker.start.assert_called_once()
@@ -97,6 +98,7 @@ class ServiceSystemMenuTests(unittest.TestCase):
         menu.screen = "gui_update"
         menu.gui_update_worker = SimpleNamespace(
             get_lines=lambda: ["Frissites..."], success=False, done=False,
+            blocked=False, blockers=[],
         )
         gui.render_service_menu(menu)
 
@@ -106,21 +108,35 @@ class GuiUpdateTests(unittest.TestCase):
         return SimpleNamespace(returncode=code, stdout=out, stderr=err)
 
     def test_local_code_changes_are_never_stashed_or_overwritten(self):
+        # A munkafat nem szabad a hata mogott atirni. Ami eldobas, azt a
+        # gep elott allo ember keri kulon, megerositessel - lasd
+        # test_gui_update_force.py.
         worker = GuiUpdateWorker()
-        with patch.object(worker, "_git", return_value=self.result(out="src/main.py\n")) as git:
+        with patch.object(worker, "_git",
+                          return_value=self.result(out=" M src/main.py\n")) as git:
             worker.run()
-        git.assert_called_once_with("diff", "HEAD", "--name-only")
+        parancsok = [hivas.args[0] for hivas in git.call_args_list]
+        for tilos in ("stash", "reset", "clean", "checkout"):
+            self.assertNotIn(tilos, parancsok)
         self.assertTrue(worker.done)
         self.assertFalse(worker.success)
+        self.assertTrue(worker.blocked)
 
     def test_runtime_data_is_allowed_and_pull_is_ff_only(self):
+        # Merge-commit egy kabineten vegzetes lenne: onnan nincs kiut.
         worker = GuiUpdateWorker()
-        with patch.object(worker, "_git", side_effect=[
-            self.result(out="src/hiscores.json\nsrc/thanks_names.json\n"),
-            self.result(out="Already up to date."),
-        ]) as git:
+
+        def git(*args, **kwargs):
+            if args[0] == "status":
+                return self.result(
+                    out=" M src/hiscores.json\n M src/thanks_names.json\n")
+            if args[0] == "rev-parse":
+                return self.result(1)      # nincs upstream, nincs mit nezni
+            return self.result(out="Already up to date.")
+
+        with patch.object(worker, "_git", side_effect=git) as hivas:
             worker.run()
-        self.assertEqual(git.call_args_list[-1].args, ("pull", "--ff-only"))
+        self.assertEqual(hivas.call_args_list[-1].args, ("pull", "--ff-only"))
         self.assertTrue(worker.success)
         self.assertTrue(worker.done)
 
