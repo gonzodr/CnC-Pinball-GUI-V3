@@ -553,6 +553,16 @@ class ServiceMenuController:
         elif event.key == pygame.K_RETURN:
             self._activate_diagnostic_item()
 
+    def report_firmware_update(self, exit_code):
+        """A kulon updater eredmenye a menuben. A sajat kepernyoje 3
+        masodperc utan magatol eltunik, ezert itt is latszania kell, mi
+        tortent; a reszletes log a journalba megy."""
+        if exit_code == 0:
+            self.status_message = "Firmware frissites: KESZ"
+        else:
+            self.status_message = (
+                "Firmware frissites: SIKERTELEN - reszletek a naploban")
+
     def _handle_updates(self, event):
         if event.key == pygame.K_ESCAPE:
             self._go_main()

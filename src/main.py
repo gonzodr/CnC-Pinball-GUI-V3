@@ -59,10 +59,11 @@ def run_firmware_update(gui, serial_reader):
     utana ujra magahoz veszi mindkettot es folytatja a GUI-t onnan, ahol
     abbahagyta."""
     print("[main] firmware update inditasa...")
+    kod = None
     gui.release_display()
     serial_reader.stop(preserve_sensor_log=True)
     try:
-        subprocess.run([sys.executable, FIRMWARE_UPDATE_SCRIPT])
+        kod = subprocess.run([sys.executable, FIRMWARE_UPDATE_SCRIPT]).returncode
     finally:
         serial_reader.start()
         gui.acquire_display()
@@ -70,7 +71,8 @@ def run_firmware_update(gui, serial_reader):
         # Kiuritjuk oket: kulonben a flash alatt lenyomott Enter itt, a menuben
         # jon be ujra, es azonnal ujabb flasht indit. (2026-12-04)
         pygame.event.clear()
-    print("[main] firmware update vege, GUI folytatva.")
+    print(f"[main] firmware update vege ({kod}), GUI folytatva.")
+    return kod
 
 
 def run_light_editor(gui, serial_reader):
@@ -272,7 +274,9 @@ def main():
             # a globalis F7) utan ellenorizni kell.
             if state.state == AppState.SERVICE_MENU and state.service_menu.should_launch_firmware_update:
                 state.service_menu.should_launch_firmware_update = False
-                run_firmware_update(gui, serial_reader)
+                state.service_menu.report_firmware_update(
+                    run_firmware_update(gui, serial_reader)
+                )
                 continue  # ez a korulfordulas mar ne probaljon SERVICE_MENU-t rajzolni
 
             if state.state == AppState.SERVICE_MENU and state.service_menu.should_launch_light_editor:

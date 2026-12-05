@@ -56,6 +56,105 @@ class ExitGuardTests(unittest.TestCase):
         self.assertGreaterEqual(firmware_update.EXIT_GUARD_SEC, 1.0)
 
 
+class AutoExitTests(unittest.TestCase):
+    """A kabinetben nincs billentyuzet, es a cabinet gombjai sem jutnak el
+    ebbe a kulon programba, ezert a befejezes utan magatol kell kilepnie."""
+
+    def test_the_countdown_counts_three_two_one_and_then_runs_out(self):
+        self.assertEqual(firmware_update.EXIT_COUNTDOWN_SEC, 3.0)
+        lathato = [firmware_update.hatralevo_mp(0, ms)
+                   for ms in (0, 500, 999, 1000, 1999, 2000, 2999)]
+        self.assertEqual(lathato, [3, 3, 3, 2, 2, 1, 1])
+        self.assertEqual(firmware_update.hatralevo_mp(0, 3000), 0)
+        self.assertEqual(firmware_update.hatralevo_mp(0, 99999), 0)
+
+    def test_there_is_no_countdown_while_the_work_is_still_running(self):
+        self.assertIsNone(firmware_update.hatralevo_mp(None, 50000))
+        self.assertFalse(firmware_update.ideje_kilepni(None, 10 ** 9))
+        felirat, _ = firmware_update.visszaszamlalas_felirat(None, None)
+        self.assertIsNone(felirat)
+
+    def test_it_exits_by_itself_exactly_when_the_countdown_runs_out(self):
+        self.assertFalse(firmware_update.ideje_kilepni(1000, 1000 + 2999))
+        self.assertTrue(firmware_update.ideje_kilepni(1000, 1000 + 3000))
+        self.assertTrue(firmware_update.ideje_kilepni(1000, 1000 + 60000))
+
+    def test_the_countdown_also_says_how_it_went(self):
+        # 3 masodperc mulva eltunik a log; a vegeredmeny egy pillantasbol
+        # is lathato kell legyen, kulonben a jatekos nem tudja, mi tortent.
+        ok_text, ok_color = firmware_update.visszaszamlalas_felirat(True, 3)
+        bad_text, bad_color = firmware_update.visszaszamlalas_felirat(False, 1)
+        self.assertIn("KESZ", ok_text)
+        self.assertIn("3", ok_text)
+        self.assertEqual(ok_color, firmware_update.OK_COLOR)
+        self.assertIn("HIBA", bad_text)
+        self.assertIn("1", bad_text)
+        self.assertEqual(bad_color, firmware_update.ERR_COLOR)
+
+    def test_the_counter_fits_next_to_the_title_without_overlapping_it(self):
+        pygame.init()
+        pygame.font.init()
+        self.addCleanup(pygame.font.quit)
+        betu = pygame.font.Font(None, 30)
+        cim_vege = 20 + betu.size("FIRMWARE UPDATE")[0]
+        for success in (True, False):
+            for hatra in (3, 2, 1):
+                felirat, _ = firmware_update.visszaszamlalas_felirat(
+                    success, hatra)
+                bal = firmware_update.SCREEN_W - 20 - betu.size(felirat)[0]
+                self.assertGreater(bal, cim_vege, felirat)
+
+    def test_a_crashed_worker_thread_still_finishes_and_releases_the_screen(self):
+        munkas = firmware_update.Worker()
+        munkas.run = lambda: (_ for _ in ()).throw(RuntimeError("szandekos"))
+        munkas.run_safely()
+        self.assertTrue(munkas.done)
+        self.assertFalse(munkas.success)
+        naplo = " ".join(text for text, _ in munkas.get_lines())
+        self.assertIn("VARATLAN HIBA", naplo)
+
+    def test_the_loop_asks_for_the_auto_exit_and_draws_the_counter(self):
+        utvonal = os.path.join(os.path.dirname(__file__), "..", "src",
+                               "firmware_update.py")
+        with open(utvonal, encoding="utf-8") as f:
+            forras = f.read()
+        self.assertIn("if ideje_kilepni(kesz_ota, most):", forras)
+        self.assertIn("visszaszamlalas_felirat(", forras)
+        self.assertIn("target=worker.run_safely", forras)
+        # A regi szoveg mar hazudna: nincs mire varni.
+        self.assertNotIn("Enter vagy Esc a visszatereshez", forras)
+
+
+class MenuFeedbackTests(unittest.TestCase):
+    """A kulon kepernyo 3 masodperc utan eltunik, ezert az eredmenynek a
+    menuben is latszania kell."""
+
+    def menu(self):
+        import service_menu
+        vezerlo = object.__new__(service_menu.ServiceMenuController)
+        vezerlo.status_message = ""
+        return vezerlo
+
+    def test_a_successful_flash_is_reported(self):
+        vezerlo = self.menu()
+        vezerlo.report_firmware_update(0)
+        self.assertIn("KESZ", vezerlo.status_message)
+        self.assertNotIn("SIKERTELEN", vezerlo.status_message)
+
+    def test_every_failure_code_is_reported_as_a_failure(self):
+        for kod in (1, 2, 255, -9, None):
+            vezerlo = self.menu()
+            vezerlo.report_firmware_update(kod)
+            self.assertIn("SIKERTELEN", vezerlo.status_message, repr(kod))
+
+    def test_main_hands_the_exit_code_to_the_menu(self):
+        utvonal = os.path.join(os.path.dirname(__file__), "..", "src", "main.py")
+        with open(utvonal, encoding="utf-8") as f:
+            forras = f.read()
+        self.assertIn("report_firmware_update(", forras)
+        self.assertIn(").returncode", forras)
+
+
 class DisplayPathTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

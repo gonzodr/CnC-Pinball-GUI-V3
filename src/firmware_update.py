@@ -12,6 +12,7 @@ A tenyleges munka kulon szalon fut, hogy a kepernyo a hosszabb lepesek
 (forditas, feltoltes) alatt is frissuljon, ne fagyjon le.
 """
 
+import math
 import os
 import subprocess
 import sys
@@ -119,10 +120,22 @@ class Worker:
         self.log("Feltoltes OK.", OK_COLOR)
         self._finish(True)
 
+    def run_safely(self):
+        """A szal sosem halhat meg csendben: a visszaszamlalas csak a
+        befejezes utan indul, szoval egy elnyelt kivetel orokre ott hagyna
+        a kepernyot - a kabinetben pedig nincs mivel kilepni belole.
+        """
+        try:
+            self.run()
+        except Exception as err:
+            self.log("VARATLAN HIBA: %r" % (err,), ERR_COLOR)
+            if not self.done:
+                self._finish(False)
+
     def _finish(self, success):
         self.success = success
         self.log("")
-        self.log("Kesz! Enter vagy Esc a visszatereshez.", (255, 255, 255))
+        self.log("Kesz - visszateres a menube...", (255, 255, 255))
         self.done = True
 
 
@@ -134,6 +147,12 @@ class Worker:
 EXIT_GUARD_SEC = 1.5
 EXIT_KEYS = (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_ESCAPE, pygame.K_SPACE)
 
+# A befejezes utan a program MAGATOL visszater a menube. Billentyure varni itt
+# zsakutca: a kabinetben nincs billentyuzet, a cabinet gombjai pedig ide nem
+# jutnak el - a soros portot a flash idejere epp az arduino-cli kapta meg,
+# es ez a program nem is olvassa. (2026-12-05)
+EXIT_COUNTDOWN_SEC = 3.0
+
 
 def kilepteto_leutes(event, varakozas_ok):
     """Csak a vedoido utan, es csak szandekos gombra lepunk ki."""
@@ -142,6 +161,31 @@ def kilepteto_leutes(event, varakozas_ok):
     if not varakozas_ok:
         return False
     return getattr(event, "key", None) in EXIT_KEYS
+
+
+def hatralevo_mp(kesz_ota, most):
+    """Hany masodperc van meg a magatol valo kilepesig (3, 2, 1)."""
+    if kesz_ota is None:
+        return None
+    hatra = EXIT_COUNTDOWN_SEC - (most - kesz_ota) / 1000.0
+    if hatra <= 0:
+        return 0
+    return int(math.ceil(hatra))
+
+
+def ideje_kilepni(kesz_ota, most):
+    """Letelt-e a visszaszamlalas."""
+    return kesz_ota is not None and most - kesz_ota >= EXIT_COUNTDOWN_SEC * 1000
+
+
+def visszaszamlalas_felirat(success, hatra):
+    """Egy pillantassal lathato az eredmeny ES hogy mikor tunik el a kepernyo.
+    A log reszletei a journalba is kimennek; itt csak a vegeredmeny szamit."""
+    if hatra is None:
+        return None, None
+    if success:
+        return "KESZ - vissza: %d" % hatra, OK_COLOR
+    return "HIBA - vissza: %d" % hatra, ERR_COLOR
 
 
 def main():
@@ -155,27 +199,34 @@ def main():
     clock = pygame.time.Clock()
 
     worker = Worker()
-    threading.Thread(target=worker.run, daemon=True).start()
+    threading.Thread(target=worker.run_safely, daemon=True).start()
 
     running = True
     kesz_ota = None
     while running:
+        most = pygame.time.get_ticks()
         if worker.done and kesz_ota is None:
-            kesz_ota = pygame.time.get_ticks()
+            kesz_ota = most
             pygame.event.clear(pygame.KEYDOWN)
         varakozas_ok = (
-            kesz_ota is not None
-            and pygame.time.get_ticks() - kesz_ota >= EXIT_GUARD_SEC * 1000
+            kesz_ota is not None and most - kesz_ota >= EXIT_GUARD_SEC * 1000
         )
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
             elif kilepteto_leutes(event, varakozas_ok):
                 running = False
+        if ideje_kilepni(kesz_ota, most):
+            running = False
 
         screen.fill(BG_COLOR)
         title = title_font.render("FIRMWARE UPDATE", True, (255, 255, 255))
         screen.blit(title, (20, 16))
+        felirat, szin = visszaszamlalas_felirat(
+            worker.success, hatralevo_mp(kesz_ota, most))
+        if felirat:
+            szamlalo = title_font.render(felirat, True, szin)
+            screen.blit(szamlalo, szamlalo.get_rect(right=SCREEN_W - 20, top=16))
         pygame.draw.line(screen, (80, 80, 90), (20, 50), (SCREEN_W - 20, 50), 2)
 
         lines = worker.get_lines()
