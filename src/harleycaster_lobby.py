@@ -12,6 +12,8 @@ import time
 
 import pygame
 
+import audio_device
+
 from harleycaster_solo import HarleycasterAssetError, SONGS_DIR, load_chart
 
 
@@ -87,6 +89,7 @@ class HarleycasterLobbyAudio:
         self.asset_dir = Path(asset_dir)
         self._sounds = {}
         self._loaded = False
+        self._audio_epoch = audio_device.epoch()
         self._preview_sounds = {}
         self._preview_channels = ()
         self._preview_channel_index = 0
@@ -96,6 +99,17 @@ class HarleycasterLobbyAudio:
         self._preview_using_music = False
 
     def _ensure_loaded(self):
+        if audio_device.stale(self._audio_epoch):
+            # A mixert bezartak (szerviz menu): a regi Sound objektumok
+            # halottak, a lejatszasuk SIGSEGV. Ujrakezdjuk.
+            self._audio_epoch = audio_device.epoch()
+            self._loaded = False
+            self._sounds = {}
+            self._preview_sounds = {}
+            self._preview_channels = ()
+            self._preview_channel_index = 0
+            self._preview_pending = None
+            self._preview_current_key = None
         if self._loaded:
             return bool(self._sounds)
         self._loaded = True

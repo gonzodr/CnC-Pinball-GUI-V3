@@ -19,6 +19,8 @@ import colorsys
 
 import pygame
 
+import audio_device
+
 
 ROOT = Path(__file__).resolve().parent
 SONGS_DIR = ROOT / "assets" / "GuitarHero" / "Songs"
@@ -454,7 +456,25 @@ class HarleycasterSoloGame:
         self._hardware_mask = 0
         self._held_lanes = [False, False, False]
 
+    def _refresh_audio(self):
+        """A szerviz menu kilepeskor bezarja a mixert, ez a jatek viszont
+        tulel ket menet kozott (_preloaded_harleycaster). Az akkor
+        betoltott Sound objektumok felszabaditott memoriara mutatnak, es
+        a lejatszasuk SIGSEGV-vel megoli a folyamatot - ezert eldobjuk
+        oket, a lusta betoltok pedig ujra feltoltik.
+        """
+        if not audio_device.stale(self._audio_epoch):
+            return
+        self._audio_epoch = audio_device.epoch()
+        self._countdown_sounds = {}
+        self._miss_sounds = {}
+        self._pullout_sound = None
+        self._load_countdown_sounds()
+        self._load_miss_sounds()
+        self._load_pullout_sound()
+
     def activate(self):
+        self._refresh_audio()
         self.reset()
         self.phase = "countdown"
         self.countdown_elapsed = 0.0
@@ -493,6 +513,8 @@ class HarleycasterSoloGame:
         self._countdown_shade.fill((16, 7, 2, 104))
         self.challenge_player = None
         self._countdown_player_label = None
+        # Melyik hangeszkoz-korszakban toltottunk (lasd audio_device).
+        self._audio_epoch = audio_device.epoch()
         self._countdown_sounds = {}
         self._countdown_sound_channel = None
         self._countdown_sound_number = None

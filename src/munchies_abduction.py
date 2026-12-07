@@ -27,6 +27,8 @@ if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.env
 
 import pygame
 
+import audio_device
+
 # Configure the mixer before ScoreGUI's first pygame.init().  Without this,
 # SDL opens ALSA with its small default buffer and the later minigame-specific
 # mixer.init() calls are already too late to change it.  2048 samples at
@@ -1690,6 +1692,8 @@ class MunchiesAbductionGame:
         self.intro_elapsed = 0.0
         self._intro_title_audio_started = False
         self._intro_audio_end_time = INTRO_TITLE_SECONDS
+        # Melyik hangeszkoz-korszakban toltottunk (lasd audio_device).
+        self._audio_epoch = audio_device.epoch()
         self._intro_sounds = {}
         self._intro_channels = []
         self._countdown_sounds = {}
@@ -1778,11 +1782,29 @@ class MunchiesAbductionGame:
         if autoplay_intro:
             self.activate()
 
+    def _refresh_audio(self):
+        """Ugyanaz a csapda, mint a Harleycasterben: a szerviz menu
+        bezarja a mixert, ez a jatek viszont elore betoltve tulel. A
+        halott Sound objektumok lejatszasa SIGSEGV, ezert eldobjuk oket.
+        """
+        if not audio_device.stale(self._audio_epoch):
+            return
+        self._audio_epoch = audio_device.epoch()
+        self._intro_sounds = {}
+        self._countdown_sounds = {}
+        self._time_up_sounds = {}
+        self._beam_sound = None
+        self._load_intro_sounds()
+        self._load_countdown_sounds()
+        self._load_time_up_sounds()
+        self._load_beam_sound()
+
     def activate(self):
         """Start an already preloaded session without touching its assets."""
         if self._activated:
             return
         self._activated = True
+        self._refresh_audio()
         self._play_intro_sound("theremin")
 
     def set_difficulty(self, difficulty):

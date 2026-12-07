@@ -27,6 +27,8 @@ import os
 
 import pygame
 
+import audio_device
+
 SOUND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          "assets", "sounds")
 
@@ -166,6 +168,9 @@ class ServiceSounds:
         try:
             if pygame.mixer.get_init() is not None:
                 pygame.mixer.quit()
+                # Innentol minden MAS modul korabban betoltott hangja
+                # is halott, nem csak a sajat gyorsitotarunk.
+                audio_device.closed()
         except Exception as exc:
             self.failure = str(exc)
 

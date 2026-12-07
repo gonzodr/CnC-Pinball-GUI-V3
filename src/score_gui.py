@@ -23,6 +23,7 @@ import pygame
 import os
 import sys
 
+import audio_device
 from particle_settings import ParticleSettingsManager
 try:
     # Csak a kabinet Pi-jen hasznaljuk (kmsdrm); mashol az import is
@@ -1283,23 +1284,12 @@ class ScoreGUI:
             stamp_icons.append(icon)
         self.harleycaster_difficulty_stamps = tuple(stamp_icons)
 
-        puff_start_path = os.path.join(
+        self._puff_loading_title_path = os.path.join(
             ASSETS_DIR, "GuitarHero", "FX", "START.wav"
         )
+        self._puff_loading_title_epoch = None
         self._puff_loading_title_sound = None
-        try:
-            if pygame.mixer.get_init() is None:
-                pygame.mixer.init(
-                    frequency=48000, size=-16, channels=2, buffer=1024
-                )
-            if os.path.isfile(puff_start_path):
-                self._puff_loading_title_sound = pygame.mixer.Sound(
-                    puff_start_path
-                )
-            else:
-                print("[gui] Puff title sound missing: GuitarHero/FX/START.wav")
-        except (pygame.error, OSError) as exc:
-            print(f"[gui] Puff title sound unavailable: {exc}")
+        self._load_puff_loading_title_sound()
         
         # SUMMARY hatter (auto-belso naplementes kep) - NEM ugyanaz, mint a
         # name entry BGR2-je (az a zold-leveles), konnyu osszekeverni!
@@ -2607,8 +2597,38 @@ class ScoreGUI:
             title.get_rect(center=self.puff_loading_title_rect.center),
         )
 
+    def _load_puff_loading_title_sound(self):
+        """Betolti a Puff cimkep hangjat, es megjegyzi, melyik
+        hangeszkoz-korszakban tette.
+        """
+        self._puff_loading_title_sound = None
+        self._puff_loading_title_channel = None
+        self._puff_loading_title_epoch = audio_device.epoch()
+        try:
+            if pygame.mixer.get_init() is None:
+                pygame.mixer.init(
+                    frequency=48000, size=-16, channels=2, buffer=1024
+                )
+            if os.path.isfile(self._puff_loading_title_path):
+                self._puff_loading_title_sound = pygame.mixer.Sound(
+                    self._puff_loading_title_path
+                )
+            else:
+                print("[gui] Puff title sound missing: GuitarHero/FX/START.wav")
+        except (pygame.error, OSError) as exc:
+            print(f"[gui] Puff title sound unavailable: {exc}")
+
+    def _refresh_puff_loading_title_audio(self):
+        """A szerviz menu kilepeskor bezarja a mixert; az akkor betoltott
+        Sound es Channel innentol felszabaditott memoriara mutat, es a
+        lejatszasuk SIGSEGV-vel megoli a folyamatot. Ujratoltjuk.
+        """
+        if audio_device.stale(self._puff_loading_title_epoch):
+            self._load_puff_loading_title_sound()
+
     def play_puff_loading_title_sound(self):
         """Play START.wav once when the Puff title begins its scale-in."""
+        self._refresh_puff_loading_title_audio()
         if self._puff_loading_title_channel is not None:
             self._puff_loading_title_channel.stop()
         self._puff_loading_title_channel = (
@@ -2619,6 +2639,7 @@ class ScoreGUI:
 
     def puff_loading_title_sound_busy(self):
         """Gate the lobby on actual playback, including long intro sounds."""
+        self._refresh_puff_loading_title_audio()
         if self._puff_loading_title_channel is None:
             return False
         try:
