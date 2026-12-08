@@ -91,11 +91,11 @@ class Worker:
         port = self.detect_port()
 
         self.log("")
-        self.log("Git pull...", WARN_COLOR)
-        if self.run_cmd(["git", "pull"], cwd=FIRMWARE_DIR) != 0:
-            # NEM vegzetes: a pinceben (halozat nelkul) a mar lehuzott,
-            # helyi verziot forditjuk es toltjuk fel!
-            self.log("Git pull sikertelen (nincs halozat?) - a HELYI verzio megy!", WARN_COLOR)
+        self.log("Git pull --ff-only...", WARN_COLOR)
+        if self.run_cmd(["git", "pull", "--ff-only"], cwd=FIRMWARE_DIR) != 0:
+            self.log("Git pull sikertelen. Feltoltes megszakitva.", ERR_COLOR)
+            self._finish(False)
+            return
 
         self.log("")
         self.log("Forditas...", WARN_COLOR)

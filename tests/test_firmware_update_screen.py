@@ -10,6 +10,7 @@ belole, ezert mindket oldalra teszt kerul.
 import os
 import sys
 import unittest
+from unittest.mock import Mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -140,6 +141,16 @@ class MenuFeedbackTests(unittest.TestCase):
         vezerlo.report_firmware_update(0)
         self.assertIn("KESZ", vezerlo.status_message)
         self.assertNotIn("SIKERTELEN", vezerlo.status_message)
+
+    def test_failed_pull_never_compiles_or_uploads(self):
+        worker = firmware_update.Worker()
+        worker.detect_port = Mock(return_value="/dev/ttyACM0")
+        worker.run_cmd = Mock(return_value=1)
+        worker.run_safely()
+        worker.run_cmd.assert_called_once_with(
+            ["git", "pull", "--ff-only"], cwd=firmware_update.FIRMWARE_DIR)
+        self.assertTrue(worker.done)
+        self.assertFalse(worker.success)
 
     def test_every_failure_code_is_reported_as_a_failure(self):
         for kod in (1, 2, 255, -9, None):

@@ -184,6 +184,7 @@ class StateMachine:
         self._pending_game_over = False  # True, ha ez a SUMMARY valodi GAMEOVER-bol jott (NEXT-nel False)
         self._gameover_exit_pending = None
         self._gameover_exit_next_send = 0.0
+        self._service_resume_next_send = None
         self.pending_highscore_player = 1    # melyik player ért GAMEOVER-t
         self.name_entry = NameEntryController()
 
@@ -339,6 +340,38 @@ class StateMachine:
             self.name_entry_title = None
 
     def handle_event(self, event: GameEvent):
+        if event.kind == "SERVICE_RESUMED":
+            self._service_resume_next_send = None
+            return
+        if self._service_resume_next_send is not None and event.kind in (
+            "GAME_MODE_STATE", "GAME_MODE_CONFIRM", "ARCADE_ENTER", "ARCADE_STATE",
+            "ARCADE_EXIT", "ARCADE_CONFIRM",
+        ):
+            # A pre-handshake selector snapshot must not steal the service UI.
+            return
+        if event.kind in ("SERVICE_MENU_ENTER", "LOCAL_SERVICE_MENU_ENTER"):
+            # Only the firmware can authorize an interruption of physical play.
+            if (event.kind == "LOCAL_SERVICE_MENU_ENTER" and
+                    self.state not in self.SERVICE_MENU_ALLOWED_STATES):
+                return
+            self._gameover_exit_pending = None
+            self._summary_done_pending = False
+            self._mock_mode_start_pending = False
+            self.mode_confirm_active = False
+            self._cancel_mayhem_presentation()
+            self.mayhem_active = False
+            self._mock_mode_audio.stop_selector()
+            if self.state in (
+                AppState.HARLEYCASTER_LOBBY, AppState.HARLEYCASTER_GAME_LOADING,
+                AppState.PUFF_LOADING, AppState.MINIGAME,
+            ):
+                self._abort_minigame()
+            self._in_attract_loop = False
+            self.service_menu.reset()
+            self.state = AppState.SERVICE_MENU
+            self.service_mode_armed_until = 0.0
+            self._service_resume_next_send = None
+            return
         if event.kind == "TROUGH_SAFETY_FAULT":
             if self.trough_safety_fault != event.args:
                 print(f"[trough] ball accounting paused: {event.args}")
@@ -360,7 +393,7 @@ class StateMachine:
                 self._gameover_exit_pending = None
             elif event.kind in (
                 "START", "PLAYER_PRESS", "PLAYERCOUNT_NEXT", "PLUNGER",
-                "FLIPPER_LEFT", "FLIPPER_RIGHT", "SERVICE_MENU_ENTER",
+                "FLIPPER_LEFT", "FLIPPER_RIGHT",
             ):
                 return
         # Az analog teszt valaszai kizarolag a szerviz menue: ~5 Hz-en jonnek,
@@ -1053,25 +1086,6 @@ class StateMachine:
             if not self._in_attract_loop:
                 self._enter_attract_loop()
 
-        elif event.kind == "SERVICE_MENU_ENTER":
-            if self.mayhem_active:
-                self._cancel_mayhem_presentation()
-                self.mayhem_active = False
-            # Titkos szerviz menu (Ctrl+M) - csak nyugalmi/attract
-            # allapotokbol nyithato, jatek kozben nem.
-            if self.state in (
-                AppState.HARLEYCASTER_LOBBY,
-                AppState.HARLEYCASTER_GAME_LOADING,
-                AppState.PUFF_LOADING,
-                AppState.MINIGAME,
-            ):
-                self._abort_minigame()
-            if self.state in self.SERVICE_MENU_ALLOWED_STATES:
-                self._in_attract_loop = False
-                self.service_menu.reset()
-                self.state = AppState.SERVICE_MENU
-                self.service_mode_armed_until = 0.0
-
         elif event.kind == "SERVICE_ARMED":
             self.service_mode_armed_until = time.time() + 8.0
 
@@ -1298,6 +1312,16 @@ class StateMachine:
     def _send_service_exit_to_firmware(self):
         if self.serial_reader is not None and hasattr(self.serial_reader, "send_raw"):
             self.serial_reader.send_raw("SERVICE_EXIT\n")
+
+    def resume_cabinet_service(self):
+        """Restore cabinet input ownership after the updater releases serial."""
+        self._service_resume_next_send = 0.0
+
+    def _service_resume_protocol(self, now):
+        if self._service_resume_next_send is None or now < self._service_resume_next_send:
+            return
+        self._service_resume_next_send = now + 0.5
+        self._send_minigame_line("SERVICE_RESUME")
 
     def _send_minigame_line(self, text: str) -> bool:
         if self.serial_reader is None:
@@ -1613,6 +1637,8 @@ class StateMachine:
         protocol_now = time.monotonic()
         if self.state == AppState.SERVICE_MENU:
             self.service_menu.tick(protocol_now)
+            if not self.service_menu.should_exit:
+                self._service_resume_protocol(protocol_now)
         self._service_minigame_protocol(protocol_now)
         self._service_summary_protocol(protocol_now)
         self._service_gameover_exit_protocol(protocol_now)
@@ -1864,6 +1890,7 @@ class StateMachine:
                 # A szerviz menubol mindig az attract-loopba terunk vissza
                 # (nem a SCORE kepernyore) - real pinball gepeken is igy
                 # mukodik a szerviz menu utan.
+                self._service_resume_next_send = None
                 self._send_service_exit_to_firmware()
                 self._enter_attract_loop()
 

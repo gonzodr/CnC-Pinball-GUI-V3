@@ -254,7 +254,7 @@ def main():
                 # frissitesi almenu, monitor nelkul, powerbankrol a pinceben).
                 fkey = ServiceMenuController.fkey_in_events(pygame_events)
                 if fkey is not None:
-                    state.handle_event(GameEvent("SERVICE_MENU_ENTER", ()))
+                    state.handle_event(GameEvent("LOCAL_SERVICE_MENU_ENTER", ()))
                     if state.state == AppState.SERVICE_MENU:
                         state.service_menu.handle_fkey(fkey)
                 else:
@@ -277,6 +277,7 @@ def main():
                 state.service_menu.report_firmware_update(
                     run_firmware_update(gui, serial_reader)
                 )
+                state.resume_cabinet_service()
                 continue  # ez a korulfordulas mar ne probaljon SERVICE_MENU-t rajzolni
 
             if state.state == AppState.SERVICE_MENU and state.service_menu.should_launch_light_editor:

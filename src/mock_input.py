@@ -47,7 +47,7 @@ class MockInputController:
             # billentyu-eventeket (lasd main.py), ugyhogy itt nincs utkozes a
             # tobbi (W/R/B/P/stb.) tesztgombbal.
             if key == pygame.K_m and (pg_event.mod & pygame.KMOD_CTRL):
-                events.append(GameEvent("SERVICE_MENU_ENTER", ()))
+                events.append(GameEvent("LOCAL_SERVICE_MENU_ENTER", ()))
                 continue
 
             # 0b. Esc - "vissza az attract-loopba" gyorsgomb: barmikor,
