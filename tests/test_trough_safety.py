@@ -4,6 +4,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -67,6 +68,10 @@ class TroughSafetyTests(unittest.TestCase):
         state.trough_safety_fault = (2, 4, 2, 17)
         gui.render_trough_safety_fault(state)
         self.assertEqual(gui.screen.get_at((15, 455))[:3], (55, 10, 10))
+        state.trough_safety_fault = (6, 3, 3, 18)
+        with patch("score_gui.build_outlined_text_surface", return_value=pygame.Surface((1, 1))) as render:
+            gui.render_trough_safety_fault(state)
+            self.assertEqual(render.call_args.args[1], "BALL DELIVERY UNCERTAIN - CHECKING STOCK")
 
     def test_csv_decodes_new_bits_without_shifting_inventory_fields(self):
         with tempfile.TemporaryDirectory() as directory:

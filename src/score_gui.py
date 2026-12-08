@@ -2260,11 +2260,14 @@ class ScoreGUI:
         """Keep the operator warning visible over videos and fades too."""
         if not self.active or getattr(state, "trough_safety_fault", None) is None:
             return
+        fault_code = state.trough_safety_fault[0]
+        message = ("BALL DELIVERY UNCERTAIN - CHECKING STOCK" if fault_code == 6
+                   else "BALL SENSOR FAULT - SERVICE")
         panel = pygame.Rect(10, self.SCREEN_H - 36, self.SCREEN_W - 20, 28)
         pygame.draw.rect(self.screen, (55, 10, 10), panel, border_radius=5)
         pygame.draw.rect(self.screen, (210, 80, 55), panel, width=1, border_radius=5)
         text = build_outlined_text_surface(
-            self.font_small, "BALL SENSOR FAULT - SERVICE",
+            self.font_small, message,
             (255, 200, 150), (45, 15, 10), outline_width=1,
         )
         self.screen.blit(text, text.get_rect(center=panel.center))
