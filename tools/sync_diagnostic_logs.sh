@@ -84,13 +84,17 @@ fi
 # A pincei hotspot az ido nagy reszeben nincs bekapcsolva. Ha ilyenkor hagynank
 # elhasalni az rsync-et, a 10 perces timer gyakorlatilag allandoan "failed"
 # allapotban tartana a service-t, es egy VALODI hiba elveszne a zajban.
-DEST_HOST=${DEST%%:*}
-DEST_HOST=${DEST_HOST#*@}
-if command -v tailscale >/dev/null 2>&1; then
-  if ! tailscale ping -c 1 --timeout 8s "$DEST_HOST" >/dev/null 2>&1; then
-    echo "A cel ($DEST_HOST) most nem erheto el. $COUNT naplo var a kovetkezo korre."
-    exit 20
-  fi
+DEST_SSH=${DEST%%:*}
+DEST_HOST=${DEST_SSH#*@}
+# NEM `tailscale ping`: az akkor is 1-gyel ter vissza, ha megjon a pong, de a
+# kapcsolat csak relayen all ossze ("direct connection not established").
+# A pincei hotspoton MINDIG relay van, vagyis pont abban a helyzetben hazudott
+# elerhetetlenseget, amiert ez az egesz letezik - 2026-12-09-en igy allt meg
+# negy naplo. A proba most ugyanaz az SSH, amit az rsync is hasznal: ha ez
+# atmegy, a feltoltes is fog.
+if ! ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=15         -o StrictHostKeyChecking=accept-new "$DEST_SSH" true >/dev/null 2>&1; then
+  echo "A cel ($DEST_HOST) most nem erheto el. $COUNT naplo var a kovetkezo korre."
+  exit 20
 fi
 
 # --- 4. Feltoltes -----------------------------------------------------------
