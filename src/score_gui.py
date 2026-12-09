@@ -3492,22 +3492,24 @@ class ScoreGUI:
     # pontosan kozepen alljon, es annyi, amennyi 640 px-en meg olvashato.
     TEXT_WHEEL_SPAN = 11
 
-    def _draw_text_wheel(self, entry, y):
+    def _draw_text_wheel(self, entry, y, area=None):
         """A negy gombos szovegbevitel kereke: egy vizszintes szalag, a
         kijelolt token kozepen kiemelve. A kerek koruljar, ezert a szalag
         ket vege is korbefordul - igy latszik, mi jon a vegek utan."""
-        elemek = entry.visible(self.TEXT_WHEEL_SPAN)
+        elemek = entry.visible(7 if area else self.TEXT_WHEEL_SPAN)
         if not elemek:
             return
-        kozep_x = self.SCREEN_W // 2
-        lepes = 52
+        x, width = area or (0, self.SCREEN_W)
+        kozep_x = x + width // 2
+        lepes = min(52, width // 8) if area else 52
         bal = kozep_x - (len(elemek) - 1) * lepes // 2
         for i, (cimke, kijelolt) in enumerate(elemek):
-            szin = (255, 230, 90) if kijelolt else (150, 150, 165)
+            szin = (self.SERVICE_GOLD if kijelolt else self.SERVICE_MUTED) if area else (
+                (255, 230, 90) if kijelolt else (150, 150, 165))
             surf = self.font_service_item.render(cimke, True, szin)
             rect = surf.get_rect(center=(bal + i * lepes, y))
             if kijelolt:
-                pygame.draw.rect(self.screen, (70, 70, 85),
+                pygame.draw.rect(self.screen, (56, 44, 31) if area else (70, 70, 85),
                                  rect.inflate(16, 10), border_radius=4)
                 self.screen.blit(
                     self.font_service_item.render(cimke, True, szin), rect)
@@ -3653,62 +3655,85 @@ class ScoreGUI:
             text = text.rstrip() + "…"
         self.screen.blit(font.render(text, True, color), (x, y))
 
-    def _draw_service_overview(self, controller):
-        ink = (246, 241, 232)
-        muted = (177, 175, 169)
-        gold = (255, 207, 121)
-        mint = (154, 227, 188)
-        red = (255, 161, 147)
-        border = (53, 57, 61)
+    SERVICE_INK = (246, 241, 232)
+    SERVICE_MUTED = (177, 175, 169)
+    SERVICE_GOLD = (255, 207, 121)
+    SERVICE_MINT = (154, 227, 188)
+    SERVICE_RED = (255, 161, 147)
+    SERVICE_BORDER = (53, 57, 61)
+    SERVICE_PANEL = (27, 30, 34)
 
-        # A két oldalon azonos magasságú sorok vannak, a kijelölés helye
-        # mutatja, hogy melyik panelt vezérlik éppen a flipperek.
-        root_menu = controller.screen == "main"
-        group = (controller.MAIN_ITEMS[controller.cursor][0]
-                 if root_menu else controller.screen)
-        main_target = "system" if group == "updates" else group
-        labels = dict(controller.MAIN_ITEMS)
-        title = labels.get(group, "Frissítések és verziók")
-        for x, width in ((24, 200), (240, 376)):
-            panel = pygame.Rect(x, 85, width, 302)
-            pygame.draw.rect(self.screen, (27, 30, 34), panel, border_radius=12)
-            pygame.draw.rect(self.screen, border, panel, width=1, border_radius=12)
+    def _draw_service_panel(self, x, width):
+        panel = pygame.Rect(x, 85, width, 302)
+        pygame.draw.rect(self.screen, self.SERVICE_PANEL, panel, border_radius=12)
+        pygame.draw.rect(self.screen, self.SERVICE_BORDER, panel, width=1, border_radius=12)
 
+    def _draw_service_frame_header(self, controller):
         self._service_text("C N C   P I N B A L L", self.font_service_hint,
-                           gold, 24, 14, 240)
-        self._service_text("Szervizmenü", self.font_service_title, ink, 24, 34, 300)
-        pygame.draw.line(self.screen, border, (24, 72), (615, 72))
+                           self.SERVICE_GOLD, 24, 14, 240)
+        self._service_text("Szervizmenü", self.font_service_title, self.SERVICE_INK, 24, 34, 300)
+        pygame.draw.line(self.screen, self.SERVICE_BORDER, (24, 72), (615, 72))
         name, strength, network_label = controller.network_indicator()
         network_blue = (139, 195, 255)
         # Concentric arcs share the same centre as the signal dot.
         for index, radius in enumerate((6, 11, 16)):
-            color = network_blue if name and strength >= (1, 40, 70)[index] else border
+            color = network_blue if name and strength >= (1, 40, 70)[index] else self.SERVICE_BORDER
             pygame.draw.arc(self.screen, color, (227 - radius, 45 - radius,
                                                  2 * radius, 2 * radius),
                             0.65, 2.49, 2)
-        pygame.draw.circle(self.screen, network_blue if name else muted, (227, 45), 2)
+        pygame.draw.circle(self.screen, network_blue if name else self.SERVICE_MUTED, (227, 45), 2)
         if name:
             self._service_text(name, self.font_service_item, network_blue, 251, 25, 182)
-            self._service_text(network_label, self.font_service_hint, muted, 251, 47, 182)
+            self._service_text(network_label, self.font_service_hint, self.SERVICE_MUTED, 251, 47, 182)
         else:
-            self._service_text(network_label, self.font_service_hint, muted, 251, 36, 182)
+            self._service_text(network_label, self.font_service_hint, self.SERVICE_MUTED, 251, 36, 182)
         if not self._draw_idle_countdown(controller):
             for index, (panel, message, available) in enumerate(controller.arduino_labels()):
                 y = 27 + index * 21
-                color = mint if available else muted
+                color = self.SERVICE_MINT if available else self.SERVICE_MUTED
                 pygame.draw.circle(self.screen, color, (451, y + 7), 4)
                 self._service_text(f"{panel} · {message}", self.font_service_hint,
                                    color, 463, y, 155)
 
-        def row(label, x, y, width, active=False, dim=False, danger=False):
-            if active or dim:
-                pygame.draw.rect(self.screen, (56, 44, 31) if active else (38, 37, 37),
-                                 (x, y, width, 34), border_radius=7)
-                if active:
-                    pygame.draw.rect(self.screen, gold, (x + 1, y + 7, 3, 20),
-                                     border_radius=2)
-            color = red if danger else gold if active or dim else ink
-            self._service_text(label, self.font_service_item, color, x + 12, y + 7, width - 23)
+    def _draw_service_frame_footer(self, controller, message="", color=None):
+        if message:
+            self._service_text(message, self.font_service_item, color or self.SERVICE_MINT,
+                               25, 401, 590)
+        pygame.draw.line(self.screen, self.SERVICE_BORDER, (24, 437), (615, 437))
+        self._draw_button_legend(controller)
+
+    def _draw_service_panel_row(self, label, x, y, width, active=False,
+                                dim=False, danger=False, detail="", locked=False, height=34):
+        if active or dim:
+            pygame.draw.rect(self.screen, (56, 44, 31) if active else (38, 37, 37),
+                             (x, y, width, height), border_radius=7)
+            if active:
+                pygame.draw.rect(self.screen, self.SERVICE_GOLD, (x + 1, y + 7, 3, height - 14),
+                                 border_radius=2)
+        color = self.SERVICE_RED if danger else self.SERVICE_GOLD if active or dim else self.SERVICE_INK
+        right = x + width - 12
+        if locked:
+            pygame.draw.arc(self.screen, color, (right - 10, y + 7, 8, 10), 0, math.pi, 2)
+            pygame.draw.rect(self.screen, color, (right - 12, y + 12, 12, 8), 2, border_radius=2)
+            right -= 19
+        if detail:
+            detail_width = self.font_service_hint.size(detail)[0]
+            self._service_text(detail, self.font_service_hint, self.SERVICE_MUTED,
+                               right - detail_width, y + 8, detail_width)
+            right -= detail_width + 10
+        self._service_text(label, self.font_service_item, color, x + 12, y + 6, right - x - 12)
+
+    def _draw_service_overview(self, controller):
+        ink, muted = self.SERVICE_INK, self.SERVICE_MUTED
+        gold, mint, border = self.SERVICE_GOLD, self.SERVICE_MINT, self.SERVICE_BORDER
+        root_menu = controller.screen == "main"
+        group = controller.MAIN_ITEMS[controller.cursor][0] if root_menu else controller.screen
+        main_target = "system" if group == "updates" else group
+        title = dict(controller.MAIN_ITEMS).get(group, "Frissítések és verziók")
+        self._draw_service_panel(24, 200)
+        self._draw_service_panel(240, 376)
+        self._draw_service_frame_header(controller)
+        row = self._draw_service_panel_row
 
         for index, (target, label) in enumerate(controller.MAIN_ITEMS):
             y = 96 + index * 38 + (15 if target in ("exit", "shutdown_confirm") else 0)
@@ -3755,11 +3780,103 @@ class ScoreGUI:
         else:
             self._service_preview_group = main_target
             self._service_preview_changed = -120
-        if controller.status_message:
-            self._service_text(controller.status_message, self.font_service_item,
-                               mint, 25, 401, 590)
-        pygame.draw.line(self.screen, border, (24, 437), (615, 437))
-        self._draw_button_legend(controller)
+        self._draw_service_frame_footer(controller, controller.status_message)
+
+    def _draw_service_wifi(self, controller):
+        screen = controller.screen
+        is_entry = screen in ("wifi_add_ssid", "wifi_add_psk")
+        status = controller.network_status
+        if status is None:
+            status = controller.wifi_status
+        self._draw_service_frame_header(controller)
+        muted, ink = self.SERVICE_MUTED, self.SERVICE_INK
+        small, item, title = self.font_service_hint, self.font_service_item, self.font_service_title
+        text = self._service_text
+
+        if is_entry:
+            self._draw_service_panel(24, 178)
+            self._draw_service_panel(218, 398)
+            text("Hálózat", title, ink, 40, 103, 146)
+            text(controller.wifi_add_ssid if screen == "wifi_add_psk" else "Rejtett hálózat",
+                 item, self.SERVICE_GOLD, 40, 154, 146)
+            text("Wi-Fi-jelszó" if screen == "wifi_add_psk" else "Hálózat neve (SSID)",
+                 title, ink, 235, 103, 364)
+            entry = controller.text_entry
+            pygame.draw.rect(self.screen, (36, 40, 45), (235, 149, 364, 44), border_radius=8)
+            display = entry.display_text()
+            if item.size(display + "_")[0] > 335:
+                while item.size("…" + display + "_")[0] > 335:
+                    display = display[1:]
+                display = "…" + display
+            text(display + "_", item, self.SERVICE_GOLD, 247, 161, 339)
+            if not controller.wifi_joining:
+                group = getattr(entry, "group", None)
+                hint = (f"Karaktercsoport · {group}" if group else "Válassz karaktercsoportot"
+                        if screen == "wifi_add_psk" else "Írd be az SSID-t")
+                text(hint, small, muted, 235, 210, 364)
+                self._draw_text_wheel(entry, 262, area=(235, 364))
+                if screen == "wifi_add_psk":
+                    text("Mód · csoportváltás   DEL · törlés", small, muted, 235, 313, 364)
+                    text("Mutat · 3 mp   OK · csatlakozás", small, muted, 235, 338, 364)
+        else:
+            self._draw_service_panel(24, 348)
+            self._draw_service_panel(388, 228)
+            headings = {"wifi": "Wi-Fi", "wifi_scan": "Elérhető hálózatok",
+                        "wifi_profile": "Mentett hálózat", "confirm": "Megerősítés"}
+            text(headings[screen], title, ink, 40, 103, 273)
+            text("Kapcsolat", title, ink, 405, 103, 196)
+            name = status.get("ssid") or status.get("profile")
+            text(name or "Nincs Wi-Fi kapcsolat", item,
+                 self.SERVICE_MINT if name else muted, 405, 147, 195)
+            if name:
+                if status.get("signal"):
+                    text(f"Jelerősség · {status['signal']}%", small, muted, 405, 176, 195)
+                if status.get("ip"):
+                    text(f"IP · {status['ip'].split('/')[0]}", small, muted, 405, 200, 195)
+            if status.get("tailscale_ip"):
+                pygame.draw.line(self.screen, self.SERVICE_BORDER, (405, 231), (599, 231))
+                text("Tailscale", small, muted, 405, 247, 195)
+                text(status["tailscale_ip"], item, ink, 405, 267, 195)
+                if status.get("tailscale_state"):
+                    text(status["tailscale_state"], small, muted, 405, 294, 195)
+            if (status.get("metered") or "").lower() in ("yes", "1", "true"):
+                text("Forgalomkorlátos · mobiladat", small, self.SERVICE_GOLD, 405, 346, 195)
+
+            if screen == "confirm":
+                text(controller.confirm_question, item, ink, 40, 147, 315)
+                for index, (label, active) in enumerate(controller.confirm_lines()[2:4]):
+                    self._draw_service_panel_row(label, 33, 187 + index * 36, 330, active,
+                                                 danger=index == 1)
+                text(controller.confirm_detail, small, muted, 40, 283, 315)
+            else:
+                top = 140
+                if screen == "wifi":
+                    rows = [(label, "", False) for _, label, _ in controller.get_wifi_items()]
+                elif screen == "wifi_scan":
+                    rows = controller.wifi_scan_rows()
+                    if not controller.wifi_networks and not controller.wifi_busy_label:
+                        text("Nem található Wi-Fi-hálózat.", small, muted, 40, 139, 315)
+                        top = 170
+                else:
+                    text(controller.wifi_profile_name, item, self.SERVICE_GOLD, 40, 146, 315)
+                    top = 178
+                    rows = [(label, "", False) for _, label in controller.get_wifi_profile_items()]
+                visible = (374 - top) // 29
+                start = self.list_window(len(rows), controller.cursor, visible)
+                if len(rows) > visible:
+                    counter = f"{controller.cursor + 1} / {len(rows)}"
+                    counter_width = small.size(counter)[0]
+                    text(counter, small, muted, 354 - counter_width, 111, counter_width)
+                for index in range(start, min(start + visible, len(rows))):
+                    label, detail, locked = rows[index]
+                    self._draw_service_panel_row(label, 33, top + (index - start) * 29,
+                                                 330, index == controller.cursor, detail=detail,
+                                                 locked=locked, height=28)
+
+        error = controller.wifi_error.splitlines()
+        message = controller.wifi_busy_label or (error[0] if error else controller.status_message)
+        color = self.SERVICE_GOLD if controller.wifi_busy_label else self.SERVICE_RED if error else None
+        self._draw_service_frame_footer(controller, message, color)
 
     def render_service_menu(self, controller):
         """A kétpaneles menü és a szervizeszközök megjelenítése."""
@@ -3770,6 +3887,10 @@ class ScoreGUI:
         if (controller.screen in ("main", "shutdown_confirm")
                 or controller.screen in controller.GROUP_ITEMS):
             self._draw_service_overview(controller)
+            return
+        if (controller.screen.startswith("wifi") or
+                controller.screen == "confirm" and controller.confirm_back.startswith("wifi")):
+            self._draw_service_wifi(controller)
             return
 
         # Eloszor a visszaszamlalas, hogy a cim-lanc tudja, mennyi hely
@@ -4056,102 +4177,6 @@ class ScoreGUI:
             for i, line in enumerate(controller.get_version_info_lines()):
                 self._draw_service_line(line, y + i * line_h, False)
             hint = ""
-
-        elif controller.screen == "wifi":
-            allapot = controller.wifi_status or {}
-            fejlec = []
-            if controller.wifi_busy_label:
-                fejlec.append("... %s" % controller.wifi_busy_label)
-            fejlec.append("Halozat: %s   jel: %s%%   IP: %s" % (
-                allapot.get("ssid") or "(nincs kapcsolat)",
-                allapot.get("signal") or "?",
-                (allapot.get("ip") or "-").split("/")[0],
-            ))
-            fejlec.append("Tailscale: %s   %s" % (
-                allapot.get("tailscale_ip") or "-",
-                (allapot.get("tailscale_state") or "")[:40],
-            ))
-            if (allapot.get("metered") or "").lower() in ("yes", "1", "true"):
-                fejlec.append("FIGYELEM: ez a kapcsolat mobiladatkent van jelolve.")
-            for i, sor in enumerate(fejlec):
-                self._draw_service_line(sor, y + i * line_h, False)
-            lista_y = y + (len(fejlec) + 1) * line_h
-            elemek = controller.get_wifi_items()
-            if not elemek:
-                self._draw_service_line("(nincs adat - valaszd az Allapot frissitese pontot)",
-                                        lista_y, False)
-            # A hibasor helyet elore lefoglaljuk, kulonben a lista alja ala
-            # csuszna, es a ketto egymasra irna.
-            sorok = self._list_rows(lista_y, line_h)
-            if controller.wifi_error:
-                sorok = max(1, sorok - 1)
-            self._draw_service_list([cimke for _f, cimke, _a in elemek],
-                                    controller.cursor, lista_y, line_h,
-                                    rows=sorok)
-            if controller.wifi_error:
-                self._draw_service_line("HIBA: " + controller.wifi_error[:70],
-                                        self.LIST_BOTTOM_Y - line_h, False)
-            hint = ""
-
-        elif controller.screen == "wifi_profile":
-            self._draw_service_line("Halozat: %s" % controller.wifi_profile_name,
-                                    y, False)
-            for i, (_kulcs, cimke) in enumerate(controller.get_wifi_profile_items()):
-                self._draw_service_line(cimke, y + (i + 2) * line_h,
-                                        i == controller.cursor)
-            hint = ""
-
-        elif controller.screen == "wifi_scan":
-            if controller.wifi_busy_label:
-                self._draw_service_line("... %s" % controller.wifi_busy_label, y, False)
-            elif controller.wifi_error:
-                self._service_text(controller.wifi_error.splitlines()[0],
-                                   self.font_service_item, (255, 161, 147), 30, y, 580)
-            else:
-                self._draw_service_line("Válassz hálózatot" if controller.wifi_networks else
-                                        "Nem található Wi-Fi-hálózat.", y, False)
-            labels = controller.wifi_scan_rows()
-            top = y + line_h
-            self._draw_service_list(labels, controller.cursor, top, line_h)
-            rows = self._list_rows(top, line_h)
-            if len(labels) > rows:
-                rows -= 1
-            start = self.list_window(len(labels), controller.cursor, rows)
-            for index in range(start, min(start + rows, len(controller.wifi_networks))):
-                if controller.wifi_security(controller.wifi_networks[index]) == "Nyílt":
-                    continue
-                icon_y = top + (index - start) * line_h
-                color = (226, 189, 122) if index == controller.cursor else (155, 162, 174)
-                pygame.draw.arc(self.screen, color, (588, icon_y + 3, 10, 12), 0, math.pi, 2)
-                pygame.draw.rect(self.screen, color, (586, icon_y + 9, 14, 9), 2, border_radius=2)
-
-        elif controller.screen == "wifi_add_ssid":
-            hint = self._draw_text_entry_screen(
-                controller, "A halozat neve (SSID):", y, line_h)
-
-        elif controller.screen == "wifi_add_psk":
-            entry = controller.text_entry
-            self._service_text(controller.wifi_add_ssid, self.font_service_title,
-                               (246, 241, 232), 30, 82, 580)
-            self._draw_service_line("Wi-Fi-jelszó", 119, False)
-            pygame.draw.rect(self.screen, (36, 40, 45), (29, 147, 582, 43), border_radius=8)
-            displayed = entry.display_text()
-            if len(displayed) > 40:
-                displayed = "…" + displayed[-40:]
-            self._service_text(displayed + "_", self.font_service_item,
-                               (255, 207, 121), 43, 158, 550)
-            if controller.wifi_joining:
-                self._draw_service_line("Csatlakozás…", 210, True)
-            else:
-                error = controller.wifi_error.splitlines()
-                if error:
-                    self._service_text(error[0], self.font_service_item,
-                                       (255, 161, 147), 30, 208, 580)
-                group = getattr(entry, "group", None)
-                self._draw_service_line(f"Karaktercsoport · {group}" if group else
-                                        "Válassz karaktercsoportot", 245, False)
-                self._draw_text_wheel(entry, 290)
-                hint = "Mód · csoportváltás    DEL · törlés    Mutat · 3 mp    OK · csatlakozás"
 
         if controller.status_message:
             status_surf = self.font_service_item.render(controller.status_message, True, (120, 220, 120))

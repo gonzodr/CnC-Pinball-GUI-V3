@@ -680,12 +680,11 @@ class WholeScreenTests(PygameTeszt):
         fejlec = [(sz, r) for sz, _szin, r in gui.kiirt()
                   if r.bottom <= ScoreGUI.LIST_TOP_Y - 20]
         self.assertTrue(any("Visszateres" in sz for sz, _r in fejlec))
-        self.assertTrue(any(sz == "JELSZO" for sz, _r in fejlec))
-        rendezve = sorted((r.left, r, sz) for sz, r in fejlec)
-        for (_x1, r1, sz1), (_x2, r2, sz2) in zip(rendezve, rendezve[1:]):
-            self.assertLessEqual(r1.right, r2.left + 1,
-                                 "a %r es a %r egymasra ir a fejlecben"
-                                 % (sz1, sz2))
+        self.assertTrue(any(sz == "Szervizmenü" for sz, _r in fejlec))
+        for index, (first, rect) in enumerate(fejlec):
+            for other, other_rect in fejlec[index + 1:]:
+                self.assertFalse(rect.colliderect(other_rect),
+                                 "%r és %r egymásra ír a fejlécben" % (first, other))
 
 
 if __name__ == "__main__":

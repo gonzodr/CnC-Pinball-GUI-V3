@@ -165,15 +165,15 @@ class ScanScreenTests(PygameTeszt):
         vezerlo = menu(networks=self.halozatok(25))
         vezerlo.screen = "wifi_scan"
         vezerlo.cursor = 20
-        kiirt = "\n".join(str(sz) for sz, _y, _k in rajzol(vezerlo).sorok)
+        kiirt = rajzol(vezerlo).text_content()
         self.assertIn("21 / 27", kiirt)
 
     def test_a_short_list_has_no_position_indicator(self):
         # Rovid listan a jelzo csak zaj lenne.
         vezerlo = menu(networks=self.halozatok(3))
         vezerlo.screen = "wifi_scan"
-        kiirt = "\n".join(str(sz) for sz, _y, _k in rajzol(vezerlo).sorok)
-        self.assertNotIn("/ 3 --", kiirt)
+        kiirt = rajzol(vezerlo).text_content()
+        self.assertNotIn("1 / 5", kiirt)
 
     def test_walking_the_whole_list_with_the_cabinet_stays_visible(self):
         # Vegigmegyunk a listan a flipperrel, es minden lepesnel latszania
@@ -218,8 +218,9 @@ class EveryListScreenTests(PygameTeszt):
         vezerlo = menu([profil("halo%02d" % i) for i in range(20)])
         vezerlo.wifi_error = "sudo: a jelszo kell"
         gui = rajzol(vezerlo)
-        hibasorok = [sz for sz, _y, _k in gui.sorok if "sudo" in str(sz)]
+        hibasorok = [y for sz, _x, y in gui.panel_text if "sudo" in sz]
         self.assertEqual(len(hibasorok), 1)
+        self.assertGreaterEqual(hibasorok[0], 398)
         # A hibasornak kulon hely kell: nem eleg, hogy nem pont ugyanazon
         # az y-on all, mint egy listasor - egy 2 px-es elteres is fedes.
         self.elfer_es_nem_fed(gui)

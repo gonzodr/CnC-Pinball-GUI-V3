@@ -62,7 +62,17 @@ class BabuGUI(object):
     _header_parts = ScoreGUI._header_parts
     _draw_service_header = ScoreGUI._draw_service_header
     _draw_service_overview = ScoreGUI._draw_service_overview
-    _service_text = ScoreGUI._service_text
+    _draw_service_panel = ScoreGUI._draw_service_panel
+    _draw_service_frame_header = ScoreGUI._draw_service_frame_header
+    _draw_service_frame_footer = ScoreGUI._draw_service_frame_footer
+    _draw_service_wifi = ScoreGUI._draw_service_wifi
+    SERVICE_INK = ScoreGUI.SERVICE_INK
+    SERVICE_MUTED = ScoreGUI.SERVICE_MUTED
+    SERVICE_GOLD = ScoreGUI.SERVICE_GOLD
+    SERVICE_MINT = ScoreGUI.SERVICE_MINT
+    SERVICE_RED = ScoreGUI.SERVICE_RED
+    SERVICE_BORDER = ScoreGUI.SERVICE_BORDER
+    SERVICE_PANEL = ScoreGUI.SERVICE_PANEL
     _draw_button_legend = ScoreGUI._draw_button_legend
     _draw_idle_countdown = ScoreGUI._draw_idle_countdown
 
@@ -75,6 +85,19 @@ class BabuGUI(object):
         self.font_service_item = pygame.font.Font(None, 24)
         self.font_service_hint = pygame.font.Font(None, 18)
         self.sorok = []
+        self.panel_text = []
+
+    def _service_text(self, text, font, color, x, y, width):
+        self.panel_text.append((text, x, y))
+        ScoreGUI._service_text(self, text, font, color, x, y, width)
+
+    def _draw_service_panel_row(self, label, x, y, width, active=False, *args, **kwargs):
+        self.sorok.append((label, y, active))
+        ScoreGUI._draw_service_panel_row(self, label, x, y, width, active, *args, **kwargs)
+
+    def text_content(self):
+        return "\n".join([text for text, _, _ in self.sorok]
+                         + [text for text, _, _ in self.panel_text])
 
     def _draw_service_line(self, text, y, kijelolt=False):
         self.sorok.append((text, y, kijelolt))
@@ -105,7 +128,7 @@ class WifiRenderTests(unittest.TestCase):
                                "tailscale_ip": "100.91.181.10",
                                "tailscale_state": "100.91.181.10 pinball linux -"}
         gui = self.rajzol(vezerlo)
-        szoveg = "\n".join(str(s) for s, _y, _k in gui.sorok)
+        szoveg = gui.text_content()
         self.assertIn("Fingos 2.4", szoveg)
         self.assertIn("97", szoveg)
         self.assertIn("192.168.1.37", szoveg)
@@ -119,16 +142,16 @@ class WifiRenderTests(unittest.TestCase):
         vezerlo = menu([profil("hotspot-s23")])
         vezerlo.status_message = "Preferalt halozat: hotspot-s23"
         gui = self.rajzol(vezerlo)
-        szoveg = "\n".join(str(s) for s, _y, _k in gui.sorok)
+        szoveg = gui.text_content()
         self.assertIn("hotspot-s23", szoveg)
 
     def test_the_metered_warning_appears_only_for_a_metered_link(self):
         vezerlo = menu()
         vezerlo.wifi_status = {"metered": "yes"}
-        szoveg = "\n".join(str(s) for s, _y, _k in self.rajzol(vezerlo).sorok)
+        szoveg = self.rajzol(vezerlo).text_content()
         self.assertIn("mobiladat", szoveg)
         vezerlo.wifi_status = {"metered": "unknown"}
-        szoveg = "\n".join(str(s) for s, _y, _k in self.rajzol(vezerlo).sorok)
+        szoveg = self.rajzol(vezerlo).text_content()
         self.assertNotIn("mobiladat", szoveg)
 
     def test_the_cursor_is_drawn_on_the_selected_row(self):
@@ -142,26 +165,26 @@ class WifiRenderTests(unittest.TestCase):
     def test_an_error_is_shown_on_the_wifi_screen(self):
         vezerlo = menu()
         vezerlo.wifi_error = "sudo: a jelszo kell"
-        szoveg = "\n".join(str(s) for s, _y, _k in self.rajzol(vezerlo).sorok)
+        szoveg = self.rajzol(vezerlo).text_content()
         self.assertIn("sudo", szoveg)
 
     def test_the_scan_screen_lists_the_networks(self):
         vezerlo = menu(networks=[{"ssid": "Fingos 5", "jel": 85, "biztonsag": "WPA2 WPA3"}])
         vezerlo.screen = "wifi_scan"
-        szoveg = "\n".join(str(s) for s, _y, _k in self.rajzol(vezerlo).sorok)
+        szoveg = self.rajzol(vezerlo).text_content()
         self.assertIn("Fingos 5", szoveg)
         self.assertIn("85", szoveg)
 
     def test_the_empty_scan_screen_says_so(self):
         vezerlo = menu()
         vezerlo.screen = "wifi_scan"
-        szoveg = "\n".join(str(s) for s, _y, _k in self.rajzol(vezerlo).sorok)
+        szoveg = self.rajzol(vezerlo).text_content()
         self.assertIn("Nem található", szoveg)
 
     def test_the_ssid_screen_shows_what_was_typed(self):
         vezerlo = menu()
         vezerlo._begin_text_entry("wifi_add_ssid", text="Fingos 5")
-        szoveg = "\n".join(str(s) for s, _y, _k in self.rajzol(vezerlo).sorok)
+        szoveg = self.rajzol(vezerlo).text_content()
         self.assertIn("Fingos 5", szoveg)
 
     def test_the_password_is_masked_on_screen(self):
@@ -183,7 +206,7 @@ class WifiRenderTests(unittest.TestCase):
         gui = self.rajzol(vezerlo)
         # A kerek nem a _draw_service_line-on megy at, ezert a felulet
         # pixeleit nezzuk: a kijelolt token hattere ott van.
-        kiemelt = any(gui.screen.get_at((x, y))[:3] == (70, 70, 85)
+        kiemelt = any(gui.screen.get_at((x, y))[:3] == (56, 44, 31)
                       for x in range(0, 640, 4) for y in range(150, 440, 4))
         self.assertTrue(kiemelt, "a kijelolt tokent nem rajzoltuk ki")
 

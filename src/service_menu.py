@@ -279,7 +279,7 @@ class ServiceMenuController:
         "light_test":          ("STOP + VISSZA", None, "EFFEKT"),
         "wifi":                ("VISSZA", "MUVELETEK", "SOR"),
         "wifi_profile":        ("VISSZA", "VEGREHAJTAS", "SOR"),
-        "wifi_scan":           ("VISSZA", "EZT VESZEM FEL", "SOR"),
+        "wifi_scan":           ("VISSZA", "KIVÁLASZT", "SOR"),
         "thanks_add_input":    ("MEGSE", None, "KEREK"),
         "wifi_add_ssid":       ("MEGSE", None, "KEREK"),
         "wifi_add_psk":        ("MEGSE", None, "KEREK"),
@@ -1079,9 +1079,12 @@ class ServiceMenuController:
         for network in self.wifi_networks:
             ssid = network["ssid"]
             known = " · Mentve" if WifiManager.saved_profile(self.wifi_profiles, ssid) else ""
-            display_ssid = ssid if len(ssid) <= 24 else ssid[:23] + "…"
-            rows.append(f"{display_ssid}   {network.get('jel', 0)}% · {self.wifi_security(network)}{known}")
-        return rows + ["Lista frissítése", "Rejtett hálózat · SSID megadása"]
+            security = self.wifi_security(network)
+            detail = f"{network.get('jel', 0)}%{known}" if security == "Védett" else (
+                f"{network.get('jel', 0)}% · {security}{known}")
+            rows.append((ssid, detail, security != "Nyílt"))
+        return rows + [("Lista frissítése", "", False),
+                       ("Rejtett hálózat", "SSID megadása", False)]
 
     def _handle_wifi_scan(self, event):
         if self.wifi_joining:
