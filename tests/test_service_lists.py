@@ -166,7 +166,7 @@ class ScanScreenTests(PygameTeszt):
         vezerlo.screen = "wifi_scan"
         vezerlo.cursor = 20
         kiirt = "\n".join(str(sz) for sz, _y, _k in rajzol(vezerlo).sorok)
-        self.assertIn("21 / 25", kiirt)
+        self.assertIn("21 / 27", kiirt)
 
     def test_a_short_list_has_no_position_indicator(self):
         # Rovid listan a jelzo csak zaj lenne.

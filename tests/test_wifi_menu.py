@@ -64,6 +64,10 @@ class FakeWifi(object):
         self.calls.append(("add", ssid, jelszo))
         return self.result
 
+    def join(self, ssid, password, hidden):
+        self.calls.append(("join", ssid, password, hidden))
+        return self.result
+
     def forget(self, nev):
         self.calls.append(("forget", nev))
         return self.result
@@ -184,7 +188,7 @@ class WifiMenuEntryTests(unittest.TestCase):
     def test_item_list_puts_profiles_before_actions(self):
         vezerlo = menu([profil("otthon"), profil("hotspot")])
         fajtak = [fajta for fajta, _cimke, _adat in vezerlo.get_wifi_items()]
-        self.assertEqual(fajtak, ["profile", "profile", "action", "action", "action"])
+        self.assertEqual(fajtak, ["profile", "profile", "action", "action"])
 
     def test_labels_mark_active_preferred_and_generated_profiles(self):
         vezerlo = menu([
@@ -412,14 +416,15 @@ class WifiScanTests(unittest.TestCase):
         vezerlo.screen = "wifi_scan"
         vezerlo._handle_wifi_scan(FakeEvent(pygame.K_RETURN))
         self.assertEqual(vezerlo.wifi_add_ssid, "hotspot")
-        self.assertEqual(vezerlo.wifi_add_psk, "")
+        self.assertEqual(vezerlo.text_entry.text, "")
         self.assertEqual(vezerlo.screen, "wifi_add_psk")
 
-    def test_enter_on_an_empty_scan_list_does_nothing(self):
+    def test_enter_on_an_empty_scan_list_refreshes(self):
         vezerlo = menu()
         vezerlo.screen = "wifi_scan"
         vezerlo._handle_wifi_scan(FakeEvent(pygame.K_RETURN))
         self.assertEqual(vezerlo.screen, "wifi_scan")
+        self.assertIn(("scan",), vezerlo.wifi.calls)
 
     def test_escape_returns_from_the_scan_screen(self):
         vezerlo = menu()
@@ -429,13 +434,15 @@ class WifiScanTests(unittest.TestCase):
 
 
 class WifiAddTests(unittest.TestCase):
-    def test_the_add_action_opens_an_empty_ssid_screen(self):
+    def test_hidden_network_opens_an_empty_ssid_screen(self):
         vezerlo = menu()
         vezerlo.wifi_add_ssid = "maradek"
-        vezerlo.cursor = 1  # masodik muvelet: "add"
-        vezerlo._handle_wifi(FakeEvent(pygame.K_RETURN))
+        vezerlo.screen = "wifi_scan"
+        vezerlo.cursor = 1
+        vezerlo._handle_wifi_scan(FakeEvent(pygame.K_RETURN))
         self.assertEqual(vezerlo.screen, "wifi_add_ssid")
         self.assertEqual(vezerlo.wifi_add_ssid, "")
+        self.assertTrue(vezerlo.wifi_add_hidden)
 
     def test_typing_builds_the_ssid_and_backspace_shortens_it(self):
         vezerlo = menu()
@@ -474,35 +481,66 @@ class WifiAddTests(unittest.TestCase):
     def test_a_short_wpa_password_is_refused_before_nmcli_sees_it(self):
         vezerlo = menu()
         vezerlo.wifi_add_ssid = "hotspot"
-        vezerlo.wifi_add_psk = "1234"
-        vezerlo._wifi_add_network()
+        vezerlo._begin_text_entry("wifi_add_psk")
+        vezerlo._wifi_add_network("1234")
         self.assertEqual(vezerlo.wifi.calls, [])
         self.assertIn("8 karakter", vezerlo.status_message)
 
     def test_an_open_network_may_be_added_without_a_password(self):
-        vezerlo = menu()
-        vezerlo.wifi_add_ssid = "vendeg"
-        vezerlo.wifi_add_psk = ""
-        vezerlo._wifi_add_network()
-        self.assertIn(("add", "vendeg", ""), vezerlo.wifi.calls)
+        vezerlo = menu(networks=[{"ssid": "vendeg", "biztonsag": "nyilt"}])
+        vezerlo.screen = "wifi_scan"
+        vezerlo._handle_wifi_scan(FakeEvent(pygame.K_RETURN))
+        self.assertIn(("join", "vendeg", "", False), vezerlo.wifi.calls)
+        self.assertEqual(vezerlo.screen, "wifi_scan")
 
     def test_adding_a_network_clears_the_password_and_returns_to_the_list(self):
         vezerlo = menu()
         vezerlo.wifi_add_ssid = "hotspot"
-        vezerlo.wifi_add_psk = "123456789"
-        vezerlo._wifi_add_network()
-        self.assertIn(("add", "hotspot", "123456789"), vezerlo.wifi.calls)
-        self.assertEqual(vezerlo.wifi_add_psk, "")
+        vezerlo._begin_text_entry("wifi_add_psk", text="123456789")
+        vezerlo._handle_wifi_add_psk(FakeEvent(pygame.K_RETURN))
+        self.assertIn(("join", "hotspot", "123456789", False), vezerlo.wifi.calls)
+        self.assertEqual(vezerlo.screen, "wifi_add_psk")
+        vezerlo._poll_wifi()
+        self.assertEqual(vezerlo.text_entry.text, "")
         self.assertEqual(vezerlo.screen, "wifi")
+        self.assertIn("Csatlakozva", vezerlo.status_message)
+
+    def test_failed_join_keeps_the_password_editable_and_masked(self):
+        vezerlo = menu()
+        vezerlo.wifi_add_ssid = "hotspot"
+        vezerlo._begin_text_entry("wifi_add_psk", text="123456789")
+        vezerlo.wifi.result = (False, "Authentication failed")
+        vezerlo._handle_wifi_add_psk(FakeEvent(pygame.K_RETURN))
+        vezerlo._poll_wifi()
+        self.assertEqual(vezerlo.screen, "wifi_add_psk")
+        self.assertFalse(vezerlo.text_entry.done)
+        self.assertEqual(vezerlo.text_entry.display_text(), "*********")
+        self.assertEqual(vezerlo.wifi_error, "Authentication failed")
 
     def test_escape_from_the_password_screen_goes_back_to_the_ssid(self):
         vezerlo = menu()
         vezerlo.wifi_add_ssid = "hotspot"
+        vezerlo.wifi_add_hidden = True
         vezerlo._begin_text_entry("wifi_add_psk")
         vezerlo._handle_wifi_add_psk(FakeEvent(pygame.K_ESCAPE))
         self.assertEqual(vezerlo.screen, "wifi_add_ssid")
         # A mar beirt nevet ne kelljen ujra beirni.
         self.assertEqual(vezerlo.text_entry.text, "hotspot")
+
+    def test_password_wheel_groups_include_delete_reveal_and_submit(self):
+        vezerlo = menu()
+        vezerlo._begin_text_entry("wifi_add_psk")
+        entry = vezerlo.text_entry
+        self.assertEqual([entry.label_at(index) for index in range(4)],
+                         ["abc", "ABC", "123", "jelek"])
+        entry.activate()
+        entry.activate()
+        self.assertEqual(entry.text, "a")
+        entry.index = len(entry.wheel) - 2
+        entry.activate()
+        self.assertEqual(entry.display_text(), "a")
+        entry.reveal_until = 0
+        self.assertEqual(entry.display_text(), "*")
 
 
 if __name__ == "__main__":

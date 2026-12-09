@@ -214,7 +214,9 @@ def main():
             # kerulnek (szerviz menu, minijatek, mock input), es konnyen
             # kimaradna valamelyik ag. Naplozas nelkul a ciklus ki sem indul.
             session_log = getattr(serial_reader, "session_logger", None)
-            if session_log is not None:
+            wifi_menu = (state.state == AppState.SERVICE_MENU
+                         and state.service_menu.screen.startswith("wifi"))
+            if session_log is not None and not wifi_menu:
                 for pg_event in pygame_events:
                     if pg_event.type in (pygame.KEYDOWN, pygame.KEYUP):
                         try:

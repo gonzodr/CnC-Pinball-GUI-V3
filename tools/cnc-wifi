@@ -106,7 +106,8 @@ profiles)
         pr=$(nmcli -g connection.autoconnect-priority connection show "$nev" 2>/dev/null)
         case "$fajl" in /etc/*) tartos=igen ;; *) tartos=nem ;; esac
         if [ "$nev" = "${aktiv:-}" ]; then a=igen; else a=nem; fi
-        printf '%s\t%s\t%s\t%s\t%s\n' "$nev" "${ac:-?}" "${pr:-0}" "$tartos" "$a"
+        ssid=$(nmcli -g 802-11-wireless.ssid connection show "$nev" 2>/dev/null)
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$nev" "${ac:-?}" "${pr:-0}" "$tartos" "$a" "$ssid"
     done
     ;;
 
@@ -156,24 +157,23 @@ unprefer)
     echo "preferalt="
     ;;
 
-add)
+add|add-hidden)
     # A jelszo a STDIN-rol jon, NEM parameterkent: igy nem latszik a
     # processzlistaban es nem kerul bele a sudo naplojaba sem.
     ssid="${1:-}"; [ -n "$ssid" ] || hiba "hianyzo SSID"
     IFS= read -r psk || psk=""
     nev="$ssid"
-    # Ujrafelvetelnel a regi profil megy, de csak ha az is WiFi-profil:
-    # kulonben egy "add tailscale0" a tailscale kapcsolatot torolne.
-    if wifi_profil_e "$nev"; then
-        nmcli connection delete "$nev" >/dev/null 2>&1 || true
-    fi
+    hidden=no
+    [ "$parancs" = add-hidden ] && hidden=yes
+    wifi_profil_e "$nev" && hiba "mar letezik WiFi profil: $nev"
     if [ -z "$psk" ]; then
         nmcli connection add type wifi con-name "$nev" ifname "$IFACE" ssid "$ssid" \
-            connection.autoconnect yes connection.autoconnect-priority "$NORMAL_PRIORITY" >/dev/null
+            802-11-wireless.hidden "$hidden" connection.autoconnect yes \
+            connection.autoconnect-priority "$NORMAL_PRIORITY" >/dev/null || exit $?
     else
         nmcli connection add type wifi con-name "$nev" ifname "$IFACE" ssid "$ssid" \
-            connection.autoconnect yes connection.autoconnect-priority "$NORMAL_PRIORITY" \
-            wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk" >/dev/null
+            802-11-wireless.hidden "$hidden" connection.autoconnect yes connection.autoconnect-priority "$NORMAL_PRIORITY" \
+            wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk" >/dev/null || exit $?
     fi
     echo "hozzaadva=$nev"
     ;;

@@ -116,13 +116,16 @@ class WifiManager:
                 prioritas = int(mezok[2])
             except (ValueError, TypeError):
                 prioritas = 0
-            profilok.append({
+            profile = {
                 "nev": _unescape(mezok[0]),
                 "autoconnect": mezok[1].strip().lower() in ("yes", "igen", "true"),
                 "prioritas": prioritas,
                 "tartos": mezok[3].strip().lower() == "igen",
                 "aktiv": mezok[4].strip().lower() == "igen",
-            })
+            }
+            if len(mezok) >= 6 and mezok[5]:
+                profile["ssid"] = _unescape(mezok[5])
+            profilok.append(profile)
         # Az aktiv elol, utana prioritas szerint csokkenoen.
         profilok.sort(key=lambda p: (not p["aktiv"], -p["prioritas"], p["nev"].lower()))
         return profilok
@@ -181,9 +184,45 @@ class WifiManager:
     def forget(self, profil):
         return self.run("forget", profil)[0::2]
 
-    def add(self, ssid, jelszo):
+    def add(self, ssid, jelszo, hidden=False):
         # A jelszo STDIN-en megy at, hogy ne lassa a processzlista.
-        return self.run("add", ssid, stdin_text=(jelszo or "") + "\n")[0::2]
+        return self.run("add-hidden" if hidden else "add", ssid,
+                        stdin_text=(jelszo or "") + "\n")[0::2]
+
+    @staticmethod
+    def saved_profile(profiles, ssid):
+        matching = [profile for profile in profiles
+                    if (profile["ssid"] == ssid if profile.get("ssid") else
+                        profile["nev"] in (ssid, f"netplan-wlan0-{ssid}"))]
+        return next((profile for profile in matching if profile.get("aktiv")),
+                    matching[0] if matching else None)
+
+    def join(self, ssid, password, hidden=False):
+        profiles, error = self.profiles()
+        if error:
+            return False, error
+        previous = next((profile["nev"] for profile in profiles if profile.get("aktiv")), None)
+        existing = self.saved_profile(profiles, ssid)
+        if existing and existing.get("aktiv"):
+            return True, ""
+        if existing:
+            profile = existing["nev"]
+        else:
+            if any(profile["nev"] == ssid for profile in profiles):
+                return False, "Már van ilyen nevű Wi-Fi-profil egy másik hálózathoz."
+            created, error = self.add(ssid, password, hidden=hidden)
+            if not created:
+                if hidden and "ismeretlen" in error.lower():
+                    return False, "Rejtett hálózathoz frissíteni kell a cnc-wifi segédprogramot."
+                return False, error.replace(password, "••••") if password else error
+            profile = ssid
+        ok, error = self.connect(profile)
+        if not ok:
+            if previous:
+                self.connect(previous)
+            if not existing:
+                self.forget(profile)
+        return ok, error.replace(password, "••••") if password else error
 
 
 class WifiWorker:

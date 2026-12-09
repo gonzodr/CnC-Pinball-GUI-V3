@@ -145,6 +145,39 @@ class RunTests(unittest.TestCase):
         self.assertLess(naplo[0][2], naplo[1][2])
 
 
+class WifiJoinTests(unittest.TestCase):
+    def test_existing_profile_is_connected_without_recreating_it(self):
+        calls = []
+
+        def runner(args, stdin, timeout):
+            calls.append(args)
+            if args == ["profiles"]:
+                return 0, "Home alias\tyes\t1\tigen\tnem\tHome WiFi\n", ""
+            return 0, "", ""
+
+        self.assertEqual(WifiManager(runner=runner).join("Home WiFi", ""), (True, ""))
+        self.assertEqual(calls, [["profiles"], ["connect", "Home alias"]])
+
+    def test_failed_connection_rolls_back_without_printing_the_password(self):
+        calls = []
+
+        def runner(args, stdin, timeout):
+            calls.append((args, stdin))
+            if args == ["profiles"]:
+                return 0, "Old\tyes\t100\tigen\tigen\n", ""
+            if args == ["connect", "Test"]:
+                return 1, "", "Authentication failed for sample1234"
+            return 0, "", ""
+
+        result = WifiManager(runner=runner).join("Test", "sample1234", hidden=True)
+        self.assertFalse(result[0])
+        self.assertNotIn("sample1234", result[1])
+        self.assertEqual(calls, [
+            (["profiles"], None), (["add-hidden", "Test"], "sample1234\n"),
+            (["connect", "Test"], None), (["connect", "Old"], None), (["forget", "Test"], None),
+        ])
+
+
 class WorkerTests(unittest.TestCase):
     def _bevar(self, worker, hatarido=5.0):
         vege = time.time() + hatarido

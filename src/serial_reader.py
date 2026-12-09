@@ -70,6 +70,7 @@ class SerialReader:
         # append/iterate szalak kozott a GIL miatt biztonsagos ebben az
         # egyszeru, egy-irou/egy-olvaso esetben.
         self.raw_log = deque(maxlen=self.RAW_LOG_MAXLEN)
+        self.private_service_input = False
         self._ser = None  # az elo kapcsolat (send_raw hasznalja; a szal kezeli)
         # Latched across disconnects: keyboard-only development has no board
         # to ACK an exit, but a game with real hardware must retry on reconnect.
@@ -219,8 +220,13 @@ class SerialReader:
                             line = raw.decode("utf-8", errors="replace")
                         except Exception:
                             continue
-                        self.raw_log.append((time.time(), line.strip()))
-                        self._feed_session_log("in", line.strip())
+                        logged_line = line.strip()
+                        if not self.private_service_input or not logged_line.startswith((
+                            "SERVICE_LEFT", "SERVICE_RIGHT", "SERVICE_BACK", "SERVICE_CONFIRM",
+                            "SW,26,", "SW,27,", "SW,47,", "SW,51,",
+                        )):
+                            self.raw_log.append((time.time(), logged_line))
+                            self._feed_session_log("in", logged_line)
                         self._process_line(line)
             except (serial.SerialException, OSError) as e:
                 # Arduino kihuzva / reset / USB hiba - varunk es ujraprobalkozunk.

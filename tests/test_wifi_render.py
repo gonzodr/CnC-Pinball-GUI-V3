@@ -111,7 +111,7 @@ class WifiRenderTests(unittest.TestCase):
         self.assertIn("192.168.1.37", szoveg)
         self.assertIn("otthon", szoveg)
         self.assertIn("hotspot-s23", szoveg)
-        self.assertIn("Halozatok keresese", szoveg)
+        self.assertIn("Új hálózat", szoveg)
 
     def test_a_status_message_does_not_hide_the_profile_list(self):
         # A WiFi-agak egyszer a status_message if-jere akaszkodtak, igy
@@ -156,7 +156,7 @@ class WifiRenderTests(unittest.TestCase):
         vezerlo = menu()
         vezerlo.screen = "wifi_scan"
         szoveg = "\n".join(str(s) for s, _y, _k in self.rajzol(vezerlo).sorok)
-        self.assertIn("nem talaltunk", szoveg)
+        self.assertIn("Nem található", szoveg)
 
     def test_the_ssid_screen_shows_what_was_typed(self):
         vezerlo = menu()
@@ -168,7 +168,10 @@ class WifiRenderTests(unittest.TestCase):
         vezerlo = menu()
         vezerlo.wifi_add_ssid = "Fingos 5"
         vezerlo._begin_text_entry("wifi_add_psk", text="titkos123")
-        szoveg = "\n".join(str(s) for s, _y, _k in self.rajzol(vezerlo).sorok)
+        from test_service_polish import FenyezoGUI
+        gui = FenyezoGUI()
+        ScoreGUI.render_service_menu(gui, vezerlo)
+        szoveg = "\n".join(text for text, _, _ in gui.kiirt())
         self.assertNotIn("titkos123", szoveg)
         self.assertIn("*" * 9, szoveg)
         self.assertIn("Fingos 5", szoveg)

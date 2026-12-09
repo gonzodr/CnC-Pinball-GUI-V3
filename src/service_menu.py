@@ -27,7 +27,7 @@ import arduino_port
 from gui_update import GuiUpdateWorker
 from press_ramp import PressRamp
 from service_sound import ServiceSounds
-from text_entry import TextEntryController
+from text_entry import PasswordEntryController, TextEntryController
 from wifi_manager import WifiManager, WifiWorker
 
 # A firmware effekt-tablaja innen olvasva (id + nev) - a Pi-n itt van a
@@ -171,7 +171,6 @@ class ServiceMenuController:
         self.wifi_error = ""
         self.wifi_busy_label = ""
         self.wifi_add_ssid = ""
-        self.wifi_add_psk = ""
         self.wifi_profile_name = ""
 
         self._pending_delete_index = None
@@ -221,6 +220,7 @@ class ServiceMenuController:
     def reset(self):
         """Minden belepeskor (Ctrl+M) a fomenurol indulunk ujra."""
         self._leave_analog_test_if_needed()
+        self._discard_wifi_password()
         self.should_exit = False
         self.should_launch_firmware_update = False
         self.should_launch_light_editor = False
@@ -294,6 +294,8 @@ class ServiceMenuController:
         """
         piros, zold, flipper = self.BUTTON_LEGEND.get(
             self.screen, ("VISSZA", "OK", "SOR"))
+        if self.screen == "wifi_add_psk" and self.wifi_joining:
+            return (None, None, None)
         if self.screen in self.TEXT_ENTRY_SCREENS:
             if self.text_entry is not None:
                 # A kereken allo token neve - igy nem kell a kerekre is
@@ -386,6 +388,7 @@ class ServiceMenuController:
             self.last_input_at = now
             return
         if now - self.last_input_at >= self.IDLE_EXIT_SEC:
+            self._discard_wifi_password()
             self._release_sound_device()
             self.should_exit = True
 
@@ -456,6 +459,7 @@ class ServiceMenuController:
         Barmelyik al-kepernyorol is hivjak, a fomenurol indul ujra."""
         # Ha a light-test kepernyorol lepunk ki egy F-gombbal, allitsuk le
         # a firmware loopjat (kulonben a gepen tovabb menne az effekt).
+        self._discard_wifi_password()
         self._leave_light_test_if_needed()
         self._leave_analog_test_if_needed()
         self.screen = "main"
@@ -529,6 +533,8 @@ class ServiceMenuController:
     def handle_pygame_events(self, pygame_events):
         for event in pygame_events:
             if event.type != pygame.KEYDOWN:
+                continue
+            if self.wifi_joining and self.screen in ("wifi_add_psk", "wifi_scan"):
                 continue
             if (event.key != pygame.K_ESCAPE
                     and getattr(self, "gui_update_worker", None) is not None
@@ -773,8 +779,7 @@ class ServiceMenuController:
         ("forget", "Halozat elfelejtese"),
     ]
     WIFI_ACTIONS = [
-        ("scan", "Halozatok keresese"),
-        ("add", "Uj halozat felvetele"),
+        ("scan", "Új hálózat"),
         ("refresh", "Allapot frissitese"),
     ]
 
@@ -805,7 +810,7 @@ class ServiceMenuController:
         def munka():
             halozatok, hiba = self.wifi.scan()
             return {"networks": halozatok, "hiba": hiba}
-        if self._wifi_start("Halozatok keresese", munka):
+        if self._wifi_start("Hálózatok keresése…", munka):
             self.screen = "wifi_scan"
             self.cursor = 0
 
@@ -847,7 +852,10 @@ class ServiceMenuController:
         ertek, hiba = eredmeny
         self.wifi_busy_label = ""
         if hiba:
-            self.wifi_error = hiba
+            self.wifi_error = "A csatlakozás váratlan hibával leállt." if self.wifi_joining else hiba
+            if self.wifi_joining and self.screen == "wifi_add_psk":
+                self.text_entry.reopen()
+            self.wifi_joining = False
             self._play("error")
             return
         if not isinstance(ertek, dict):
@@ -862,12 +870,25 @@ class ServiceMenuController:
             self.cursor = min(self.cursor, max(0, len(self.get_wifi_items()) - 1))
         if "networks" in ertek:
             self.wifi_networks = ertek["networks"]
+            if self.screen == "wifi_scan":
+                self.cursor = min(self.cursor, len(self.wifi_networks) + 1)
             if not self.wifi_error:
                 self._play("wifi_scan_done")
+        if "joined" in ertek:
+            self.wifi_joining = False
+            if ertek["joined"]:
+                if self.screen in ("wifi_add_psk", "wifi_scan"):
+                    self._discard_wifi_password()
+                    self.screen = "wifi"
+                    self.cursor = 0
+                self.network_status_next_at = 0.0
+            elif self.screen == "wifi_add_psk":
+                self.text_entry.reopen()
+                self.text_entry.reveal_until = 0.0
         if ertek.get("uzenet"):
             self.status_message = ertek["uzenet"]
             self._play("wifi_connected"
-                       if ertek["uzenet"].startswith("Kapcsolodva")
+                       if ertek["uzenet"].startswith(("Kapcsolodva", "Csatlakozva"))
                        else "success")
         if ertek.get("frissits"):
             self._wifi_refresh()
@@ -968,10 +989,6 @@ class ServiceMenuController:
         if fajta == "action":
             if adat == "scan":
                 self._wifi_scan()
-            elif adat == "add":
-                self.wifi_add_ssid = ""
-                self.wifi_add_psk = ""
-                self._begin_text_entry("wifi_add_ssid")
             elif adat == "refresh":
                 self._wifi_refresh()
             return
@@ -1047,8 +1064,29 @@ class ServiceMenuController:
             return {"hiba": hiba, "uzenet": ("Torolve: %s" % nev) if ok else "", "frissits": True}
         self._wifi_start("Torles: %s" % nev, munka)
 
+    @staticmethod
+    def wifi_security(network):
+        value = network.get("biztonsag", "").casefold()
+        if value in ("", "--", "nyilt", "nyílt", "open"):
+            return "Nyílt"
+        if ("802.1x" in value or "eap" in value or value == "wep"
+                or "wpa3" in value and "wpa2" not in value):
+            return "Külön beállítás"
+        return "Védett"
+
+    def wifi_scan_rows(self):
+        rows = []
+        for network in self.wifi_networks:
+            ssid = network["ssid"]
+            known = " · Mentve" if WifiManager.saved_profile(self.wifi_profiles, ssid) else ""
+            display_ssid = ssid if len(ssid) <= 24 else ssid[:23] + "…"
+            rows.append(f"{display_ssid}   {network.get('jel', 0)}% · {self.wifi_security(network)}{known}")
+        return rows + ["Lista frissítése", "Rejtett hálózat · SSID megadása"]
+
     def _handle_wifi_scan(self, event):
-        count = max(1, len(self.wifi_networks))
+        if self.wifi_joining:
+            return
+        count = len(self.wifi_networks) + 2
         if event.key == pygame.K_ESCAPE:
             self.screen = "wifi"
             self.cursor = 0
@@ -1056,35 +1094,41 @@ class ServiceMenuController:
             self.cursor = (self.cursor - 1) % count
         elif event.key == pygame.K_DOWN:
             self.cursor = (self.cursor + 1) % count
-        elif event.key == pygame.K_RETURN and self.wifi_networks:
-            halozat = self.wifi_networks[min(self.cursor, len(self.wifi_networks) - 1)]
-            self.wifi_add_ssid = halozat.get("ssid", "")
-            self.wifi_add_psk = ""
-            self._begin_text_entry("wifi_add_psk")
+        elif event.key == pygame.K_RETURN and not self.wifi_busy_label:
+            if self.cursor == len(self.wifi_networks):
+                self._wifi_scan()
+            elif self.cursor == len(self.wifi_networks) + 1:
+                self.wifi_scan_cursor = self.cursor
+                self.wifi_add_hidden = True
+                self.wifi_add_ssid = ""
+                self._begin_text_entry("wifi_add_ssid")
+            else:
+                network = self.wifi_networks[min(self.cursor, len(self.wifi_networks) - 1)]
+                self.wifi_scan_cursor = self.cursor
+                self.wifi_add_hidden = False
+                self.wifi_add_ssid = network["ssid"]
+                security = self.wifi_security(network)
+                if WifiManager.saved_profile(self.wifi_profiles, self.wifi_add_ssid) or security == "Nyílt":
+                    self._wifi_add_network("")
+                elif security == "Védett":
+                    self._begin_text_entry("wifi_add_psk")
+                else:
+                    self._refuse("Ehhez a hálózathoz külön Wi-Fi-profil kell.")
 
-    # A ket szoveges WiFi kepernyo kezelese a kozos _handle_text_entry-ben
-    # van (lasd lentebb) - innen csak az inditasa es az eredmeny atvetele
-    # tortenik.
-
-    def _wifi_add_network(self):
-        ssid = self.wifi_add_ssid.strip()
-        jelszo = self.wifi_add_psk
-        if not ssid:
-            self.status_message = "Az SSID nem lehet ures."
-            return
-        # A WPA-PSK rovidebb jelszot nem fogad el; jobb itt megfogni, mint
-        # az nmcli hibajaval szembesulni a halozat felvetele kozben.
-        if jelszo and len(jelszo) < 8:
-            self._refuse("A WPA jelszo legalabb 8 karakter.")
-            return
+    def _wifi_add_network(self, password):
+        ssid = self.wifi_add_ssid
+        hidden = self.wifi_add_hidden
+        if (password or not hidden and self.screen == "wifi_add_psk") and len(password) < 8:
+            self._refuse("A Wi-Fi-jelszó legalább 8 karakter.")
+            return False
 
         def munka():
-            ok, hiba = self.wifi.add(ssid, jelszo)
-            return {"hiba": hiba, "uzenet": ("Felveve: %s" % ssid) if ok else "", "frissits": True}
-        if self._wifi_start("Halozat felvetele", munka):
-            self.wifi_add_psk = ""
-            self.screen = "wifi"
-            self.cursor = 0
+            ok, hiba = self.wifi.join(ssid, password, hidden)
+            return {"hiba": hiba, "uzenet": f"Csatlakozva: {ssid}" if ok else "",
+                    "joined": ok, "frissits": ok}
+        self.wifi_error = ""
+        self.wifi_joining = self._wifi_start(f"Csatlakozás… {ssid}", munka)
+        return self.wifi_joining
 
     # --- Hatterben futo szenzor-diagnosztikai naplozas -----------------
 
@@ -1173,7 +1217,9 @@ class ServiceMenuController:
     wifi_error = ""
     wifi_busy_label = ""
     wifi_add_ssid = ""
-    wifi_add_psk = ""
+    wifi_add_hidden = False
+    wifi_scan_cursor = 0
+    wifi_joining = False
     wifi_profile_name = ""
     # A szovegbeviteli kerek: a rampakkal ellentetben ez allapotmentes
     # inditasig, ezert osztalyszinten is adhato alapertek.
@@ -1849,11 +1895,22 @@ class ServiceMenuController:
         # Az SSID also hatarat szandekosan nem a kerek nezi: a
         # _commit_text_entry beszedesebb hibat ad ("Az SSID nem lehet ures").
         "wifi_add_ssid": (32, True, 0, False),
-        "wifi_add_psk": (63, True, 0, True),
+        "wifi_add_psk": (64, True, 0, True),
     }
+
+    def _discard_wifi_password(self):
+        if getattr(self, "screen", "") == "wifi_add_psk" and self.text_entry is not None:
+            self.text_entry.reset(masked=True)
+        reader = getattr(self, "serial_reader", None)
+        if reader is not None:
+            reader.private_service_input = False
 
     def _begin_text_entry(self, screen, text=""):
         hossz, jelek, minimum, maszk = self.TEXT_ENTRY_SCREENS[screen]
+        self.text_entry = PasswordEntryController() if maszk else TextEntryController()
+        reader = getattr(self, "serial_reader", None)
+        if reader is not None:
+            reader.private_service_input = maszk
         self.text_entry.reset(text=text, max_length=hossz, symbols=jelek,
                               min_length=minimum, masked=maszk)
         self._wheel_ramp_obj().reset()
@@ -1904,17 +1961,16 @@ class ServiceMenuController:
         """Piros gomb: egy szintet vissza (nem a fomenube)."""
         vissza = {
             "thanks_add_input": "thanks_edit",
-            "wifi_add_ssid": "wifi",
-            # A jelszorol a nevre lepunk vissza, hogy az elirt SSID
-            # javithato legyen ujrakezdes nelkul.
-            "wifi_add_psk": "wifi_add_ssid",
+            "wifi_add_ssid": "wifi_scan",
+            "wifi_add_psk": "wifi_add_ssid" if self.wifi_add_hidden else "wifi_scan",
         }
         cel = vissza.get(self.screen, "main")
+        self._discard_wifi_password()
         if cel == "wifi_add_ssid":
             self._begin_text_entry("wifi_add_ssid", text=self.wifi_add_ssid)
             return
         self.screen = cel
-        self.cursor = 0
+        self.cursor = self.wifi_scan_cursor if cel == "wifi_scan" else 0
 
     def _commit_text_entry(self):
         """A kesz szoveg atvetele. False = a szoveg nem jo, maradunk itt."""
@@ -1934,12 +1990,11 @@ class ServiceMenuController:
             self._begin_text_entry("wifi_add_psk")
             return True
         if self.screen == "wifi_add_psk":
-            self.wifi_add_psk = szoveg
-            elozo = self.screen
-            self._wifi_add_network()
-            # A _wifi_add_network hibas jelszonal nem valt kepernyot;
-            # ilyenkor a szerkesztes folytathato marad.
-            return self.screen != elozo
+            if len(szoveg) == 64 and any(ch not in "0123456789abcdefABCDEF" for ch in szoveg):
+                self._refuse("A 64 karakteres Wi-Fi-kulcs csak hexadecimális lehet.")
+                return False
+            self.text_entry.reveal_until = 0.0
+            return self._wifi_add_network(szoveg)
         return True
 
     def _handle_input_test(self, event):

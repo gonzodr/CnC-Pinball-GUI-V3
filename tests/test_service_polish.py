@@ -173,7 +173,7 @@ class BreadcrumbTests(PygameTeszt):
     def test_the_deepest_screen_shows_every_level(self):
         self.assertEqual(
             self.lanc("wifi_add_psk"),
-            ["SZERVIZ", "RENDSZER", "HALOZAT", "UJ HALOZAT - NEV",
+            ["SZERVIZ", "RENDSZER", "HALOZAT", "LATHATO HALOZATOK",
              "JELSZO"])
 
     def test_the_confirmation_is_placed_where_it_was_asked_from(self):

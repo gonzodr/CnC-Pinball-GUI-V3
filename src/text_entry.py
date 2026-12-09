@@ -19,6 +19,9 @@ BALRA lepes mar rajta all. A billentyuzetes ut valtozatlanul megmarad, mert
 szerelokozben az gyorsabb.
 """
 
+import string
+import time
+
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 DIGITS = "0123456789"
 # WPA jelszavakban ezek fordulnak elo eletszeruen; a kerek hosszat viszont
@@ -157,3 +160,50 @@ class TextEntryController:
     def display_text(self):
         """Amit kiirunk: a jelszo csillagozva, de a hossza latszik."""
         return ("*" * len(self.text)) if self.masked else self.text
+
+
+class PasswordEntryController(TextEntryController):
+    GROUPS = {"abc": LETTERS.lower(), "ABC": LETTERS, "123": DIGITS,
+              "jelek": string.punctuation + " "}
+    ACTIONS = [(KIND_DEL, None), ("reveal", None), (KIND_OK, None)]
+    REVEAL_SECONDS = 3.0
+
+    def reset(self, **kwargs):
+        super().reset(**kwargs)
+        self.reveal_until = 0.0
+        self.open_group(None)
+
+    def open_group(self, group):
+        self.group = group
+        if group is None:
+            choices = [("group", name) for name in self.GROUPS]
+        else:
+            choices = [(KIND_CHAR, character) for character in self.GROUPS[group]]
+            choices.append(("groups", None))
+        self.wheel = choices + self.ACTIONS
+        self.index = 0
+
+    def label_at(self, position):
+        kind, value = self.wheel[position % len(self.wheel)]
+        if kind == KIND_CHAR:
+            return "SPC" if value == " " else value
+        if kind == "group":
+            return value
+        return {"groups": "Mód", KIND_DEL: "DEL", "reveal": "Mutat", KIND_OK: "OK"}[kind]
+
+    def activate(self):
+        kind, value = self.selected()
+        if kind == "group" or kind == "groups":
+            self.open_group(value)
+            return kind
+        if kind == "reveal":
+            self.reveal_until = time.monotonic() + self.REVEAL_SECONDS
+            return kind
+        if kind == KIND_CHAR:
+            return KIND_CHAR if self.type_char(value) else "full"
+        return super().activate()
+
+    def display_text(self):
+        if time.monotonic() < self.reveal_until:
+            return self.text
+        return super().display_text()

@@ -245,8 +245,19 @@ def gombbal_beir(vezerlo, szoveg):
     ki - az a lenyeges ut, ami korabban nem letezett.
     """
     for ch in szoveg:
-        vezerlo.text_entry.upper = not ch.islower()
-        vezerlo.text_entry.index = kerek_pozicio(vezerlo, ch.upper())
+        entry = vezerlo.text_entry
+        if hasattr(entry, "GROUPS"):
+            group = next(group for group, chars in entry.GROUPS.items() if ch in chars)
+            if entry.group != group:
+                if entry.group is not None:
+                    entry.index = kerek_token(vezerlo, "groups")
+                    vezerlo.handle_cabinet_input("SERVICE_BACK")
+                entry.index = list(entry.GROUPS).index(group)
+                vezerlo.handle_cabinet_input("SERVICE_BACK")
+            entry.index = kerek_pozicio(vezerlo, ch)
+        else:
+            entry.upper = not ch.islower()
+            entry.index = kerek_pozicio(vezerlo, ch.upper())
         vezerlo.handle_cabinet_input("SERVICE_BACK")
 
 
@@ -279,18 +290,18 @@ class CabinetTextEntryTests(unittest.TestCase):
         # Ez a fajl leglenyegesebb teszje: korabban ez a muvelet a
         # kabinetbol EGYALTALAN nem volt elvegezheto.
         vezerlo = menu()
-        vezerlo.cursor = 1  # a masodik muvelet: "Uj halozat felvetele"
+        vezerlo.wifi.scan_value = ([{"ssid": "Kabinet", "jel": 70, "biztonsag": "WPA2"}], "")
         vezerlo.handle_cabinet_input("SERVICE_BACK")
-        self.assertEqual(vezerlo.screen, "wifi_add_ssid")
-
-        gombbal_beir(vezerlo, "Fingos")
-        gombbal_kesz(vezerlo)
+        self.assertEqual(vezerlo.screen, "wifi_scan")
+        vezerlo._poll_wifi()
+        vezerlo.handle_cabinet_input("SERVICE_BACK")
         self.assertEqual(vezerlo.screen, "wifi_add_psk")
-        self.assertEqual(vezerlo.wifi_add_ssid, "Fingos")
+        self.assertEqual(vezerlo.wifi_add_ssid, "Kabinet")
 
         gombbal_beir(vezerlo, "titkos123")
         gombbal_kesz(vezerlo)
-        self.assertIn(("add", "Fingos", "titkos123"), vezerlo.wifi.calls)
+        self.assertIn(("join", "Kabinet", "titkos123", False), vezerlo.wifi.calls)
+        vezerlo._poll_wifi()
         self.assertEqual(vezerlo.screen, "wifi")
 
     def test_a_lowercase_password_survives_the_cabinet_path(self):
@@ -299,7 +310,7 @@ class CabinetTextEntryTests(unittest.TestCase):
         vezerlo._begin_text_entry("wifi_add_psk")
         gombbal_beir(vezerlo, "aLmaFa12")
         gombbal_kesz(vezerlo)
-        self.assertIn(("add", "Fingos", "aLmaFa12"), vezerlo.wifi.calls)
+        self.assertIn(("join", "Fingos", "aLmaFa12", False), vezerlo.wifi.calls)
 
     def test_a_short_password_keeps_the_screen_and_stays_editable(self):
         vezerlo = menu()
@@ -314,13 +325,13 @@ class CabinetTextEntryTests(unittest.TestCase):
         self.assertFalse(vezerlo.text_entry.done)
         gombbal_beir(vezerlo, "5678")
         gombbal_kesz(vezerlo)
-        self.assertIn(("add", "Fingos", "12345678"), vezerlo.wifi.calls)
+        self.assertIn(("join", "Fingos", "12345678", False), vezerlo.wifi.calls)
 
     def test_the_red_button_goes_one_level_back_not_out_of_the_menu(self):
         vezerlo = menu()
         vezerlo._begin_text_entry("wifi_add_ssid")
         vezerlo.handle_cabinet_input("SERVICE_CONFIRM")
-        self.assertEqual(vezerlo.screen, "wifi")
+        self.assertEqual(vezerlo.screen, "wifi_scan")
         self.assertFalse(vezerlo.should_exit)
 
     def test_the_wheel_accelerates_when_tapped_repeatedly(self):

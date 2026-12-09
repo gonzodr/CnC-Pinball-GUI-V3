@@ -3571,8 +3571,7 @@ class ScoreGUI:
         "thanks_add_input": "thanks_edit",
         "wifi_profile": "wifi",
         "wifi_scan": "wifi",
-        "wifi_add_ssid": "wifi",
-        "wifi_add_psk": "wifi_add_ssid",
+        "wifi_add_ssid": "wifi_scan",
     }
 
     def service_breadcrumb(self, controller):
@@ -3594,6 +3593,8 @@ class ScoreGUI:
             # jarast; a latott-halmaz pedig egy elirt szulo-bejegyzes
             # okozta vegtelen ciklust fog meg - az a gepet FAGYASZTANA.
             parent = self.SERVICE_PARENT.get(kepernyo)
+            if kepernyo == "wifi_add_psk":
+                parent = "wifi_add_ssid" if getattr(controller, "wifi_add_hidden", False) else "wifi_scan"
             if parent is None and kepernyo != "main":
                 parent = controller.PARENT_SCREENS.get(kepernyo, "main")
             kepernyo = parent
@@ -4103,31 +4104,54 @@ class ScoreGUI:
         elif controller.screen == "wifi_scan":
             if controller.wifi_busy_label:
                 self._draw_service_line("... %s" % controller.wifi_busy_label, y, False)
-            elif not controller.wifi_networks:
-                self._draw_service_line("(nem talaltunk halozatot)", y, False)
-            # Korabban csak az elso 14 halozat kerult kirajzolasra, a
-            # kurzor viszont a teljes listan jart: egy panelhazban a
-            # kurzor elsetalt olyan sorra, amit nem is latni, es a zold
-            # gomb egy lathatatlan halozatot valasztott ki. A 14 sor
-            # raadasul mar a hint-sorra es a gomb-legendara irt.
-            self._draw_service_list(
-                ["%-28s %3s%%  %s" % (str(halo.get("ssid", ""))[:28],
-                                      halo.get("jel", "?"),
-                                      halo.get("biztonsag", ""))
-                 for halo in controller.wifi_networks],
-                controller.cursor, y + line_h, line_h)
-            hint = ""
+            elif controller.wifi_error:
+                self._service_text(controller.wifi_error.splitlines()[0],
+                                   self.font_service_item, (255, 161, 147), 30, y, 580)
+            else:
+                self._draw_service_line("Válassz hálózatot" if controller.wifi_networks else
+                                        "Nem található Wi-Fi-hálózat.", y, False)
+            labels = controller.wifi_scan_rows()
+            top = y + line_h
+            self._draw_service_list(labels, controller.cursor, top, line_h)
+            rows = self._list_rows(top, line_h)
+            if len(labels) > rows:
+                rows -= 1
+            start = self.list_window(len(labels), controller.cursor, rows)
+            for index in range(start, min(start + rows, len(controller.wifi_networks))):
+                if controller.wifi_security(controller.wifi_networks[index]) == "Nyílt":
+                    continue
+                icon_y = top + (index - start) * line_h
+                color = (226, 189, 122) if index == controller.cursor else (155, 162, 174)
+                pygame.draw.arc(self.screen, color, (588, icon_y + 3, 10, 12), 0, math.pi, 2)
+                pygame.draw.rect(self.screen, color, (586, icon_y + 9, 14, 9), 2, border_radius=2)
 
         elif controller.screen == "wifi_add_ssid":
             hint = self._draw_text_entry_screen(
                 controller, "A halozat neve (SSID):", y, line_h)
 
         elif controller.screen == "wifi_add_psk":
-            hint = self._draw_text_entry_screen(
-                controller, "Jelszo - %s" % controller.wifi_add_ssid, y, line_h)
-            self._draw_service_line(
-                "Ures jelszo = nyilt halozat. A WPA legalabb 8 karakter.",
-                y + line_h * 3, False)
+            entry = controller.text_entry
+            self._service_text(controller.wifi_add_ssid, self.font_service_title,
+                               (246, 241, 232), 30, 82, 580)
+            self._draw_service_line("Wi-Fi-jelszó", 119, False)
+            pygame.draw.rect(self.screen, (36, 40, 45), (29, 147, 582, 43), border_radius=8)
+            displayed = entry.display_text()
+            if len(displayed) > 40:
+                displayed = "…" + displayed[-40:]
+            self._service_text(displayed + "_", self.font_service_item,
+                               (255, 207, 121), 43, 158, 550)
+            if controller.wifi_joining:
+                self._draw_service_line("Csatlakozás…", 210, True)
+            else:
+                error = controller.wifi_error.splitlines()
+                if error:
+                    self._service_text(error[0], self.font_service_item,
+                                       (255, 161, 147), 30, 208, 580)
+                group = getattr(entry, "group", None)
+                self._draw_service_line(f"Karaktercsoport · {group}" if group else
+                                        "Válassz karaktercsoportot", 245, False)
+                self._draw_text_wheel(entry, 290)
+                hint = "Mód · csoportváltás    DEL · törlés    Mutat · 3 mp    OK · csatlakozás"
 
         if controller.status_message:
             status_surf = self.font_service_item.render(controller.status_message, True, (120, 220, 120))
