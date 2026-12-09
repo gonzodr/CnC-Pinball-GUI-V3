@@ -26,6 +26,7 @@ class SummaryHandshakeTests(unittest.TestCase):
         machine._pending_highscore_check = None
         machine._pending_game_over = False
         machine._summary_done_pending = False
+        machine._service_resume_next_send = None
         machine._summary_session = 42
 
         machine._resolve_after_summary()

@@ -195,11 +195,16 @@ class EveryListScreenTests(PygameTeszt):
     def test_the_main_menu_fits_even_if_it_grows(self):
         vezerlo = menu()
         vezerlo.screen = "main"
+        vezerlo.serial_reader = None
         vezerlo.cursor = len(ServiceMenuController.MAIN_ITEMS) - 1
         gui = rajzol(vezerlo)
         self.elfer_es_nem_fed(gui)
-        kijelolt = [sz for sz, _y, k in gui.sorok if k]
-        self.assertEqual(len(kijelolt), 1, "az utolso menupont nem latszik")
+        gold = (255, 207, 121)
+        highlighted = [y for y in range(85, 387)
+                       if tuple(gui.screen.get_at((35, y)))[:3] == gold]
+        self.assertTrue(highlighted)
+        self.assertGreater(min(highlighted), 330)
+        self.assertLess(max(highlighted), 387)
 
     def test_a_long_profile_list_fits(self):
         vezerlo = menu([profil("halo%02d" % i) for i in range(20)])

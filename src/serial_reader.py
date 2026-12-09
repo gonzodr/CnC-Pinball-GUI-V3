@@ -6,6 +6,7 @@ import os
 import re
 import serial
 import threading
+from pathlib import Path
 from session_logger import SessionLogger
 import queue
 import time
@@ -55,7 +56,7 @@ class SerialReader:
     )
 
     def __init__(self, port: str, baudrate: int = 115200,
-                 diagnostic_log_dir: str = None):
+                 diagnostic_log_dir: str = None, sensor_log_setting_path=None):
         self.port = port  # fallback, ha az auto-detektalas nem talal semmit
         self.baudrate = baudrate
         self.event_queue: "queue.Queue[GameEvent]" = queue.Queue()
@@ -90,7 +91,19 @@ class SerialReader:
         self.session_logger = None
         self.session_log_last_error = ""
         self._session_started_telemetry = False
-        self._sensor_log_lock = threading.Lock()
+        self._sensor_log_lock = threading.RLock()
+        self._sensor_log_setting = Path(
+            sensor_log_setting_path or Path(__file__).with_name("sensor_log_auto")
+        )
+        try:
+            self._automatic_sensor_logging = (
+                self._sensor_log_setting.read_text(encoding="utf-8").strip() == "1"
+            )
+        except OSError:
+            self._automatic_sensor_logging = False
+        self._automatic_sensor_capture = False
+        self._sensor_log_markers = []
+        self.sensor_log_capture_error = ""
         self._sensor_log_file = None
         self._sensor_log_writer = None
         self._sensor_log_header_written = False
@@ -238,12 +251,34 @@ class SerialReader:
         with self._sensor_log_lock:
             return self._sensor_log_path
 
-    def start_sensor_logging(self):
+    @property
+    def connected(self):
+        return self._ser is not None
+
+    @property
+    def automatic_sensor_logging(self):
+        return self._automatic_sensor_logging
+
+    @property
+    def sensor_logging_streaming(self):
+        with self._sensor_log_lock:
+            return self._sensor_log_acknowledged
+
+    def set_automatic_sensor_logging(self, enabled):
+        with self._sensor_log_lock:
+            temporary = self._sensor_log_setting.with_suffix(".tmp")
+            temporary.write_text("1\n" if enabled else "0\n", encoding="utf-8")
+            temporary.replace(self._sensor_log_setting)
+            self._automatic_sensor_logging = enabled
+            self.sensor_log_capture_error = ""
+            if not enabled and self._automatic_sensor_capture:
+                self.stop_sensor_logging("AUTO_DISABLED")
+
+    def start_sensor_logging(self, automatic=False):
         """CSV megnyitasa es a firmware telemetriajanak bekapcsolasa.
 
-        A fajlt a parancs elott nyitjuk meg, igy a legelso meresi sor sem
-        veszhet el. Sikertelen soros kuldesnel az ures fajlt bezarjuk es a
-        hivo ``None``-t kap.
+        A fájlt a parancs előtt nyitjuk meg, így a legelső mérési sor is
+        belefér. Soros hiba esetén a háttérszál újrapróbálja a START-ot.
         """
         with self._sensor_log_lock:
             if self._sensor_log_desired_active and self._sensor_log_file is not None:
@@ -257,6 +292,7 @@ class SerialReader:
                 handle = open(path, "w", newline="", encoding="utf-8")
             except OSError as exc:
                 self.sensor_log_last_error = str(exc)
+                self.sensor_log_capture_error = str(exc)
                 return None
             self._sensor_log_file = handle
             self._sensor_log_writer = csv.writer(handle)
@@ -264,6 +300,9 @@ class SerialReader:
             self._sensor_log_names = self.SENSOR_LOG_FALLBACK_NAMES
             self._sensor_log_extra_names = self.SENSOR_LOG_FALLBACK_EXTRA_NAMES
             self._sensor_log_path = path
+            self._automatic_sensor_capture = automatic
+            self._sensor_log_markers.clear()
+            self.sensor_log_capture_error = ""
             self.sensor_log_last_error = ""
             self._sensor_log_desired_active = True
             self._sensor_log_paused_for_port_release = False
@@ -279,18 +318,19 @@ class SerialReader:
         self._service_sensor_log_start(time.monotonic())
         return path
 
-    def stop_sensor_logging(self):
+    def stop_sensor_logging(self, reason="MANUAL_STOP"):
         """Firmware stream leallitasa, majd a CSV flush/close."""
-        if not self.sensor_logging_active:
-            return self.last_sensor_log_path
         with self._sensor_log_lock:
+            if self._sensor_log_file is None:
+                return self.last_sensor_log_path
+            self.mark_sensor_log(reason)
             self._sensor_log_desired_active = False
             self._sensor_log_paused_for_port_release = False
             self._sensor_log_acknowledged = False
             self._sensor_log_start_next_retry = 0.0
             self._sensor_log_stop_pending = True
             self._sensor_log_stop_next_retry = 0.0
-        path = self._close_sensor_log()
+            path = self._close_sensor_log()
         self._service_sensor_log_stop(time.monotonic())
         return path
 
@@ -339,7 +379,7 @@ class SerialReader:
         for index, name in enumerate(names, 1):
             safe = re.sub(r"[^0-9A-Za-z_]+", "_", name.strip()).strip("_")
             safe_names.append(safe or f"sensor_{index}")
-        self._sensor_log_writer.writerow([
+        header = [
             "host_time_iso",
             "host_unix_ms",
             "firmware_millis",
@@ -353,9 +393,45 @@ class SerialReader:
             "state_flags",
             *self.SENSOR_LOG_FLAG_NAMES,
             *self._sensor_log_extra_names,
-        ])
-        self._sensor_log_file.flush()
+        ]
+        if self._automatic_sensor_capture:
+            header.append("event")
+        self._sensor_log_writer.writerow(header)
         self._sensor_log_header_written = True
+        for marker in self._sensor_log_markers:
+            self._write_sensor_marker_locked(*marker)
+        self._sensor_log_markers.clear()
+        self._sensor_log_file.flush()
+
+    @staticmethod
+    def _sensor_log_timestamp(now):
+        return (
+            datetime.fromtimestamp(now).astimezone().isoformat(timespec="milliseconds"),
+            round(now * 1000),
+        )
+
+    def _write_sensor_marker_locked(self, now, kind):
+        # A két host-időbélyeg és az esemény között üresek a mérési mezők.
+        empty_fields = 11 + self.SENSOR_LOG_STABLE_TROUGH_BITS + len(
+            self.SENSOR_LOG_FLAG_NAMES
+        ) + len(self._sensor_log_extra_names)
+        self._sensor_log_writer.writerow([
+            *self._sensor_log_timestamp(now), *([""] * empty_fields), kind,
+        ])
+
+    def mark_sensor_log(self, kind):
+        with self._sensor_log_lock:
+            if not self._automatic_sensor_capture:
+                return
+            marker = (time.time(), kind)
+            if self._sensor_log_header_written:
+                try:
+                    self._write_sensor_marker_locked(*marker)
+                    self._sensor_log_file.flush()
+                except OSError as exc:
+                    self.sensor_log_capture_error = str(exc)
+            else:
+                self._sensor_log_markers.append(marker)
 
     def _record_sensor_data(self, event):
         with self._sensor_log_lock:
@@ -371,12 +447,8 @@ class SerialReader:
                     f"{len(trailing_values)} != {expected_extra_count}"
                 )
                 return
-            now = time.time()
             self._sensor_log_writer.writerow([
-                datetime.fromtimestamp(now).astimezone().isoformat(
-                    timespec="milliseconds"
-                ),
-                round(now * 1000),
+                *self._sensor_log_timestamp(time.time()),
                 firmware_millis,
                 *raw_values,
                 stable_mask,
@@ -388,6 +460,7 @@ class SerialReader:
                 *(1 if state_flags & (1 << bit) else 0
                   for bit in range(len(self.SENSOR_LOG_FLAG_NAMES))),
                 *trailing_values,
+                *(("",) if self._automatic_sensor_capture else ()),
             ])
             # Egy gepfagyas/aramvesztes se vigye magaval az egesz tesztkort.
             self._sensor_log_file.flush()
@@ -397,17 +470,20 @@ class SerialReader:
             if self._sensor_log_file is None:
                 return self.last_sensor_log_path
             path = self._sensor_log_path
-            if not self._sensor_log_header_written:
-                self._write_sensor_log_header_locked()
             try:
-                self._sensor_log_file.flush()
-                self._sensor_log_file.close()
+                try:
+                    if not self._sensor_log_header_written:
+                        self._write_sensor_log_header_locked()
+                finally:
+                    self._sensor_log_file.close()
             except OSError as exc:
                 self.sensor_log_last_error = str(exc)
+                self.sensor_log_capture_error = str(exc)
             self._sensor_log_file = None
             self._sensor_log_writer = None
             self._sensor_log_header_written = False
             self._sensor_log_path = None
+            self._automatic_sensor_capture = False
             if remember_path:
                 self.last_sensor_log_path = path
             return path
@@ -476,10 +552,14 @@ class SerialReader:
             # A firmware sajat maga is leallithatja a streamet (pl. protokoll-
             # hiba); ilyenkor se maradjon nyitva egy felig kiirt fajl.
             with self._sensor_log_lock:
+                self.sensor_log_capture_error = (
+                    str(event.args[0]) if event.args else "SENSOR_LOG_ERROR"
+                )
+                self.mark_sensor_log("SENSOR_LOG_ERROR")
                 self._sensor_log_desired_active = False
                 self._sensor_log_acknowledged = False
                 self._sensor_log_stop_pending = False
-            self._close_sensor_log()
+                self._close_sensor_log()
             return False
         return False
 
@@ -489,7 +569,23 @@ class SerialReader:
             return
         if self._handle_sensor_log_event(event):
             return
+        self._handle_automatic_sensor_logging(event.kind)
         self.event_queue.put(event)
+
+    def _handle_automatic_sensor_logging(self, kind):
+        if kind not in ("GAME_START", "ATTRACT", "NEXT", "GAMEOVER"):
+            return
+        with self._sensor_log_lock:
+            if kind == "GAME_START" and self._automatic_sensor_logging:
+                if self._sensor_log_file is not None:
+                    self.stop_sensor_logging("NEW_GAME")
+                if self.start_sensor_logging(automatic=True):
+                    self.mark_sensor_log("GAME_START")
+            elif self._automatic_sensor_capture:
+                if kind == "ATTRACT":
+                    self.stop_sensor_logging("ATTRACT")
+                else:
+                    self.mark_sensor_log(kind)
 
     def start_minigame_heartbeat(self, session: int):
         """A renderlooptol fuggetlen tartalek-heartbeat bekapcsolasa."""

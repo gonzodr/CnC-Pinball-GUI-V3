@@ -61,6 +61,8 @@ class BabuGUI(object):
     service_breadcrumb = ScoreGUI.service_breadcrumb
     _header_parts = ScoreGUI._header_parts
     _draw_service_header = ScoreGUI._draw_service_header
+    _draw_service_overview = ScoreGUI._draw_service_overview
+    _service_text = ScoreGUI._service_text
     _draw_button_legend = ScoreGUI._draw_button_legend
     _draw_idle_countdown = ScoreGUI._draw_idle_countdown
 

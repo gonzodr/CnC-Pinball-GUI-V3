@@ -300,32 +300,103 @@ class SensorCsvTests(unittest.TestCase):
             self.assertEqual(port.writes[-1], b"SENSOR_LOG,STOP\n")
 
 
+class AutomaticSensorLoggingTests(unittest.TestCase):
+    def make_reader(self, directory):
+        reader = SerialReader("unused", diagnostic_log_dir=directory,
+                              sensor_log_setting_path=os.path.join(directory, "auto"))
+        reader._ser = FakeSerialPort()
+        return reader
+
+    def test_samples_and_markers_continue_after_gameover_until_firmware_attract(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reader = self.make_reader(directory)
+            reader._process_line("GAME_START,0,1")
+            self.assertFalse(reader.sensor_logging_active)
+            reader.set_automatic_sensor_logging(True)
+            reader = self.make_reader(directory)
+            self.assertTrue(reader.automatic_sensor_logging)
+            self.assertFalse(reader.sensor_logging_active)
+            try:
+                reader._process_line("GAME_START,0,1")
+                path = reader.sensor_log_path
+                reader._process_line(
+                    "SENSOR_LOG,STARTED,ms,a0,a1,a2,a3,a4,a5,stableMask,"
+                    "trustedBIS,rawBIS,stateFlags,bip,intmon,firstplay,"
+                    "sidelaneSave,arrivalArmed,faultCode,observedCount,feedSeq,lastFeedReason"
+                )
+                reader._process_line("NEXT,1")
+                reader._process_line("END")
+                reader.mark_sensor_log("SUMMARY")
+                reader.mark_sensor_log("NAME_ENTRY")
+                reader._process_line(
+                    "SENSOR_DATA,1234,0,1,997,998,2,996,3,4,5,165,5,6,1,0,1,2,4,33,3"
+                )
+                self.assertEqual(reader.sensor_log_path, path)
+                self.assertTrue(reader.sensor_logging_streaming)
+                reader._process_line("Attract")
+                self.assertFalse(reader.sensor_logging_active)
+                self.assertEqual(reader.last_sensor_log_path, path)
+                with open(path, newline="", encoding="utf-8") as handle:
+                    rows = list(csv.DictReader(handle))
+                self.assertEqual([r["event"] for r in rows], [
+                    "GAME_START", "NEXT", "GAMEOVER", "SUMMARY", "NAME_ENTRY", "", "ATTRACT",
+                ])
+                self.assertEqual(rows[-2]["firmware_millis"], "1234")
+                self.assertEqual(rows[-2]["adc_median7_a4"], "2")
+            finally:
+                reader.stop_sensor_logging()
+
+    def test_manual_stop_rearms_the_next_game_and_attract_leaves_manual_capture_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reader = self.make_reader(directory)
+            reader.set_automatic_sensor_logging(True)
+            try:
+                reader._process_line("GAME_START,0,1")
+                first = reader.stop_sensor_logging()
+                reader._process_line("END")
+                reader._process_line("Attract")
+                self.assertFalse(reader.sensor_logging_active)
+                self.assertTrue(reader.automatic_sensor_logging)
+                reader._process_line("GAME_START,0,1")
+                self.assertNotEqual(first, reader.sensor_log_path)
+                self.assertTrue(reader.sensor_logging_active)
+                reader.set_automatic_sensor_logging(False)
+                self.assertFalse(reader.sensor_logging_active)
+                manual = reader.start_sensor_logging()
+                reader._process_line("Attract")
+                self.assertEqual(reader.sensor_log_path, manual)
+            finally:
+                reader.stop_sensor_logging()
+
+
 class SensorServiceMenuTests(unittest.TestCase):
-    def test_diagnostics_action_toggles_logging_without_leaving_menu(self):
+    def test_logs_action_toggles_logging_without_leaving_menu(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "sensor_log.csv")
             reader = FakeLoggingReader(path)
             menu = object.__new__(ServiceMenuController)
             menu.serial_reader = reader
-            menu.screen = "diagnostics"
+            menu.screen = "logs"
             menu.status_message = ""
             menu.cursor = next(
                 index for index, (target, _label)
-                in enumerate(menu.DIAGNOSTIC_ITEMS)
+                in enumerate(menu.GROUP_ITEMS["logs"])
                 if target == "sensor_logging"
             )
 
-            menu._activate_diagnostic_item()
+            menu.handle_cabinet_input("SERVICE_BACK")
             self.assertTrue(reader.sensor_logging_active)
             self.assertEqual(reader.starts, 1)
-            self.assertEqual(menu.screen, "diagnostics")
-            self.assertIn("ON", dict(menu.get_diagnostic_items())["sensor_logging"])
+            self.assertEqual(menu.screen, "logs")
+            self.assertEqual(dict(menu.group_items("logs"))["sensor_logging"],
+                             "Rögzítés leállítása")
 
-            menu._activate_diagnostic_item()
+            menu.handle_cabinet_input("SERVICE_BACK")
             self.assertFalse(reader.sensor_logging_active)
             self.assertEqual(reader.stops, 1)
             self.assertIn("Mentve:", menu.status_message)
-            self.assertIn("OFF", dict(menu.get_diagnostic_items())["sensor_logging"])
+            self.assertEqual(dict(menu.group_items("logs"))["sensor_logging"],
+                             "Kézi rögzítés indítása")
 
 
 if __name__ == "__main__":

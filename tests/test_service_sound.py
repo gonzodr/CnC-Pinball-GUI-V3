@@ -219,7 +219,7 @@ class WiringTests(unittest.TestCase):
     def test_going_deeper_and_coming_back_sound_different(self):
         c = menu()
         c.cursor = next(i for i, (cel, _c) in enumerate(c.MAIN_ITEMS)
-                        if cel == "version_info")
+                        if cel == "system")
         c.handle_pygame_events([FakeEvent(pygame.K_RETURN)])
         self.assertEqual(c.sounds.played[-1], "submenu_open")
         c.handle_pygame_events([FakeEvent(pygame.K_ESCAPE)])
@@ -267,14 +267,10 @@ class WiringTests(unittest.TestCase):
     def test_handing_the_machine_over_releases_the_audio_device(self):
         # Az mpv es a kulso appok sajat hangkimenettel indulnak; ha a
         # mixer nyitva tartja az eszkozt, lehet, hogy nem jutnak hozza.
-        for cel in ("exit", "light_editor", "guitar_chart_editor",
-                    "raspi_config"):
+        for key in (pygame.K_F11, pygame.K_F9, pygame.K_F10, pygame.K_F5):
             c = menu()
-            c.cursor = next(i for i, (t, _c) in enumerate(c.MAIN_ITEMS)
-                            if t == cel)
-            c._activate_main_item()
-            self.assertEqual(c.sounds.released, 1,
-                             "%s nem engedte el a hangeszkozt" % cel)
+            c.handle_fkey(key)
+            self.assertEqual(c.sounds.released, 1)
 
     def test_a_plain_submenu_keeps_the_audio_device(self):
         c = menu()

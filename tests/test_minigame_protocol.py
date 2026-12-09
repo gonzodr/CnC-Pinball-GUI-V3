@@ -192,6 +192,7 @@ class StateMachineProtocolTests(unittest.TestCase):
         state._minigame_last_input_seq = None
         state._minigame_next_heartbeat = 10.0
         state._minigame_pending_done = None
+        state._service_resume_next_send = None
         state.recent_events = []
         return state
 
@@ -254,6 +255,8 @@ class StateMachineProtocolTests(unittest.TestCase):
         for serial_line in ("NEXT", "END"):
             with self.subTest(serial_line=serial_line):
                 state = StateMachine.__new__(StateMachine)
+                state.serial_reader = None
+                state._service_resume_next_send = None
                 state.recent_events = []
                 state.state = AppState.PNG_VIDEO
                 state.png_video_player = FakePngVideo()

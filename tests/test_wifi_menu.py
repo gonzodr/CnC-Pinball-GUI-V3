@@ -149,8 +149,8 @@ def profil(nev, aktiv=False, prioritas=1, tartos=True, autoconnect=True):
 
 
 class WifiMenuEntryTests(unittest.TestCase):
-    def test_diagnostics_menu_offers_the_wifi_screen(self):
-        celok = [cel for cel, _cimke in ServiceMenuController.DIAGNOSTIC_ITEMS]
+    def test_system_menu_offers_the_wifi_screen(self):
+        celok = [cel for cel, _cimke in ServiceMenuController.GROUP_ITEMS["system"]]
         self.assertIn("wifi", celok)
 
     def test_opening_the_screen_queries_status_and_profiles(self):
@@ -184,11 +184,11 @@ class WifiMenuEntryTests(unittest.TestCase):
         vezerlo._handle_wifi(FakeEvent(pygame.K_DOWN))
         self.assertEqual(vezerlo.cursor, 0)
 
-    def test_escape_returns_to_the_diagnostics_menu(self):
+    def test_escape_returns_to_the_system_menu(self):
         vezerlo = menu()
-        vezerlo._go_diagnostics = lambda: setattr(vezerlo, "screen", "diagnostics")
         vezerlo._handle_wifi(FakeEvent(pygame.K_ESCAPE))
-        self.assertEqual(vezerlo.screen, "diagnostics")
+        self.assertEqual(vezerlo.screen, "system")
+        self.assertEqual(vezerlo.GROUP_ITEMS["system"][vezerlo.cursor][0], "wifi")
 
 
 def valaszt_profilt(vezerlo, sor=0):

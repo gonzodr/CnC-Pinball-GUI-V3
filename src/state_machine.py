@@ -1537,6 +1537,12 @@ class StateMachine:
     def _start_summary(self):
         self._summary_end_time = time.time() + self.SUMMARY_DURATION_SEC
         self.state = AppState.SUMMARY
+        self._mark_sensor_log("SUMMARY")
+
+    def _mark_sensor_log(self, event):
+        mark = getattr(self.serial_reader, "mark_sensor_log", None)
+        if mark is not None:
+            mark(event)
 
     def _send_summary_done_to_firmware(self):
         """Release the next physical ball only after SCORE is on screen."""
@@ -1585,6 +1591,7 @@ class StateMachine:
                 self.name_entry.reset()
                 self.name_entry_title = None
             self.state = AppState.NAME_ENTRY
+            self._mark_sensor_log("NAME_ENTRY")
             # _pending_highscore_check-et NEM töröljük - kell még
             # a NAME_ENTRY végén a tényleges mentéshez.
         else:
@@ -1875,6 +1882,7 @@ class StateMachine:
                 self._pending_highscore_check = None
                 self._highscore_end_time = time.time() + 5.0
                 self.state = AppState.HIGHSCORE
+                self._mark_sensor_log("HIGHSCORE")
 
         elif self.state == AppState.HIGHSCORE:
             if time.time() >= self._highscore_end_time:

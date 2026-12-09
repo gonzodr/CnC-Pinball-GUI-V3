@@ -26,7 +26,7 @@ class ServiceSystemMenuTests(unittest.TestCase):
         self.assertEqual(menu.screen, "updates")
         self.assertFalse(menu.should_launch_firmware_update)
         self.assertEqual([i[0] for i in menu.UPDATE_ITEMS],
-                         ["gui_update", "firmware_update", "find_arduino"])
+                         ["gui_update", "firmware_update", "version_info"])
 
     def test_cabinet_navigation_and_arduino_update(self):
         menu = self.menu()
@@ -36,12 +36,17 @@ class ServiceSystemMenuTests(unittest.TestCase):
         self.assertTrue(menu.should_launch_firmware_update)
         self.assertEqual(menu.screen, "updates")
         menu.handle_cabinet_input("SERVICE_CONFIRM")  # Red Esc
+        self.assertEqual(menu.screen, "system")
+        self.assertEqual(menu.GROUP_ITEMS["system"][menu.cursor][0], "updates")
+        menu.handle_cabinet_input("SERVICE_CONFIRM")
         self.assertEqual(menu.screen, "main")
+        self.assertEqual(menu.MAIN_ITEMS[menu.cursor][0], "system")
 
-    def test_search_is_in_updates(self):
+    def test_arduino_port_search_is_in_system(self):
         menu = self.menu()
-        menu.handle_fkey(pygame.K_F6)
-        menu.cursor = 2
+        menu.screen = "system"
+        menu.cursor = next(i for i, (key, _) in enumerate(menu.GROUP_ITEMS["system"])
+                           if key == "find_arduino")
         with patch.object(menu, "_handle_find_arduino") as find:
             menu.handle_cabinet_input("SERVICE_BACK")
         find.assert_called_once()

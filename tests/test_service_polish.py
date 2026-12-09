@@ -173,7 +173,7 @@ class BreadcrumbTests(PygameTeszt):
     def test_the_deepest_screen_shows_every_level(self):
         self.assertEqual(
             self.lanc("wifi_add_psk"),
-            ["SZERVIZ", "DIAGNOSZTIKA", "HALOZAT", "UJ HALOZAT - NEV",
+            ["SZERVIZ", "RENDSZER", "HALOZAT", "UJ HALOZAT - NEV",
              "JELSZO"])
 
     def test_the_confirmation_is_placed_where_it_was_asked_from(self):
@@ -181,7 +181,7 @@ class BreadcrumbTests(PygameTeszt):
         # piros gomb celja hamisan latszodna.
         self.assertEqual(
             self.lanc("confirm", confirm_back="wifi_profile"),
-            ["SZERVIZ", "DIAGNOSZTIKA", "HALOZAT", "MUVELETEK",
+            ["SZERVIZ", "RENDSZER", "HALOZAT", "MUVELETEK",
              "MEGEROSITES"])
 
     def test_a_confirmation_without_a_caller_still_has_a_chain(self):
@@ -619,8 +619,8 @@ class WholeScreenTests(PygameTeszt):
     def test_the_header_and_the_legend_are_both_drawn(self):
         gui = self.rajzol(self.teljes_menu("diagnostics"))
         szovegek = [sz for sz, _szin, _r in gui.kiirt()]
-        self.assertIn("DIAGNOSZTIKA", szovegek)
-        self.assertIn("SZERVIZ", szovegek)
+        self.assertIn("Diagnosztika", szovegek)
+        self.assertIn("Szervizmenü", szovegek)
         self.assertIn("VISSZA", szovegek)
         self.assertIn("KIVALASZT", szovegek)
 

@@ -52,43 +52,67 @@ class ServiceMenuController:
     # hatodan, ami mar nem kezelheto.
     WHEEL_ACCEL_STEPS = ((3, 1), (None, 4))
 
-    MAIN_ITEMS = [
-        ("hiscore_edit", "F1 - Hiscore szerkesztes / torles"),
-        ("thanks_edit", "F2 - Special Thanks nevek"),
-        ("diagnostics", "F3 - Diagnosztika (teszt-kepernyok)"),
-        ("particle_editor", "F4 - Particle szerkeszto"),
-        ("raspi_config", "F5 - Raspberry Pi konfiguracio"),
-        ("updates", "F6 - Firmware frissites"),
-        ("minigame_difficulty", "F7 - Minigame difficulty"),
-        ("version_info", "F8 - Verzio info"),
-        ("light_editor", "F9 - Light editor (fenyeffekt szerkeszto)"),
-        ("guitar_chart_editor", "F10 - Guitar chart editor"),
-        ("exit", "F11 - Kilepes"),
-        ("shutdown_confirm", "F12 - Leallitas / Shut down"),
-    ]
+    MAIN_ITEMS = (
+        ("diagnostics", "Diagnosztika"),
+        ("logs", "Naplók"),
+        ("game_content", "Játék és tartalom"),
+        ("editors", "Szerkesztők"),
+        ("system", "Rendszer"),
+        ("exit", "Vissza az attractba"),
+        ("shutdown_confirm", "Leállítás"),
+    )
 
     UPDATE_ITEMS = [
-        ("gui_update", "GUI frissites"),
-        ("firmware_update", "Arduino frissites (letoltes + feltoltes)"),
-        ("find_arduino", "Arduino keresese"),
+        ("gui_update", "GUI frissítése"),
+        ("firmware_update", "Arduino frissítése"),
+        ("version_info", "Telepített verziók"),
     ]
 
-    # A diagnosztikai eszkozok egy helyen. Mindegyik "nezd meg, mit csinal a
-    # gep" jellegu, ezert kerultek ossze - a fomenu igy rovidebb, es marad
-    # hely uj menupontoknak.
-    DIAGNOSTIC_ITEMS = [
-        ("input_test", "Input / gomb teszt (feldolgozott esemenyek)"),
-        ("serial_monitor", "Serial Monitor (nyers sorok)"),
-        ("sensor_logging", "Szenzor naplozas: OFF"),
-        ("full_logging", "Teljes naplozas: OFF"),
-        ("log_upload", "Naplok feltoltese"),
-        ("log_archive_clear", "Archivalt naplok torlese"),
-        ("wifi", "Halozat / WiFi beallitasok"),
-        ("light_test", "Light test (fenyeffektek)"),
-        ("analog_test", "Analog bemenet-teszt (infra szenzorok)"),
-    ]
+    GROUP_ITEMS = {
+        "diagnostics": (
+            ("input_test", "Kapcsolók és gombok"),
+            ("analog_test", "Analóg szenzorok és küszöbök"),
+            ("serial_monitor", "Nyers soros monitor"),
+            ("light_test", "Lámpateszt"),
+        ),
+        "logs": (
+            ("sensor_auto", "Automatikus szenzornaplózás"),
+            ("sensor_logging", "Kézi szenzornapló"),
+            ("full_logging", "Teljes játéknapló"),
+            ("log_upload", "Naplók feltöltése"),
+            ("log_archive_clear", "Archívum törlése"),
+        ),
+        "game_content": (
+            ("minigame_difficulty", "Minijáték-nehézség"),
+            ("hiscore_edit", "Highscore-szerkesztés"),
+            ("thanks_edit", "Special Thanks"),
+        ),
+        "editors": (
+            ("light_editor", "Fényszerkesztő"),
+            ("particle_editor", "Részecskeszerkesztő"),
+            ("guitar_chart_editor", "Guitar Chart Editor"),
+        ),
+        "system": (
+            ("updates", "Frissítések és verziók"),
+            ("wifi", "Wi-Fi-beállítások"),
+            ("find_arduino", "Arduino-port keresése"),
+            ("raspi_config", "Raspberry Pi-beállítások"),
+        ),
+        "updates": UPDATE_ITEMS,
+    }
 
-    # F-billentyu -> fomenu menupont, sorrendben (F1 = elso menupont...).
+    PARENT_SCREENS = {
+        target: parent
+        for parent, items in GROUP_ITEMS.items()
+        for target, _ in items
+    }
+    FKEY_TARGETS = (
+        "hiscore_edit", "thanks_edit", "diagnostics", "particle_editor",
+        "raspi_config", "updates", "minigame_difficulty", "version_info",
+        "light_editor", "guitar_chart_editor", "exit", "shutdown_confirm",
+    )
+
+    # A gyorsgombok a képernyőn látható sorrendtől függetlenek.
     # VAK hasznalatra: monitor nelkul (pl. powerbankos pince-frissiteskor)
     # eleg egyetlen F-gombot megnyomni - a main.py barmely nyugalmi
     # allapotbol megnyitja a szerviz menut ES vegrehajtja a menupontot.
@@ -207,9 +231,12 @@ class ServiceMenuController:
         self.last_input_at = time.monotonic()
         self._play("open")
 
-    def _go_main(self):
-        self.screen = "main"
-        self.cursor = 0
+    def _go_parent(self):
+        child = self.screen
+        self.screen = self.PARENT_SCREENS.get(child, "main")
+        items = self.GROUP_ITEMS.get(self.screen, self.MAIN_ITEMS)
+        self.cursor = next((index for index, (target, _) in enumerate(items)
+                            if target == child), 0)
 
     # --- gomb-legenda -------------------------------------------------
     #
@@ -223,7 +250,11 @@ class ServiceMenuController:
     BUTTON_LEGEND = {
         "main":                ("KILEPES", "KIVALASZT", "SOR"),
         "diagnostics":         ("VISSZA", "KIVALASZT", "SOR"),
-        "updates":             ("VISSZA", "INDITAS", "SOR"),
+        "logs":                ("VISSZA", "KIVALASZT", "SOR"),
+        "game_content":        ("VISSZA", "KIVALASZT", "SOR"),
+        "editors":             ("VISSZA", "KIVALASZT", "SOR"),
+        "system":              ("VISSZA", "KIVALASZT", "SOR"),
+        "updates":             ("VISSZA", "KIVALASZT", "SOR"),
         "gui_update":          ("VISSZA", "FRISSITES", None),
         "version_info":        ("VISSZA", None, None),
         "input_test":          ("VISSZA", None, None),
@@ -360,10 +391,11 @@ class ServiceMenuController:
     # szandekosan a legmelyebb, hogy a belepese/kilepese hallhato legyen.
     SCREEN_DEPTH = {
         "main": 0,
-        "hiscore_edit": 1, "thanks_edit": 1, "diagnostics": 1,
-        "particle_editor": 1, "minigame_difficulty": 1, "version_info": 1,
-        "updates": 1, "shutdown_confirm": 1,
-        "thanks_add_input": 2, "gui_update": 2, "input_test": 2,
+        "diagnostics": 1, "logs": 1, "game_content": 1, "editors": 1, "system": 1,
+        "hiscore_edit": 2, "thanks_edit": 2,
+        "particle_editor": 2, "minigame_difficulty": 2, "version_info": 3,
+        "updates": 2, "shutdown_confirm": 1,
+        "thanks_add_input": 3, "gui_update": 3, "input_test": 2,
         "serial_monitor": 2, "light_test": 2, "analog_test": 2, "wifi": 2,
         "wifi_profile": 3, "wifi_scan": 3, "wifi_add_ssid": 3,
         "wifi_add_psk": 4,
@@ -412,16 +444,13 @@ class ServiceMenuController:
     def handle_fkey(self, key):
         """F-billentyu: kurzor a menupontra + azonnali vegrehajtas.
         Barmelyik al-kepernyorol is hivjak, a fomenurol indul ujra."""
-        idx = self.FKEYS.index(key)
-        if idx >= len(self.MAIN_ITEMS):
-            return
         # Ha a light-test kepernyorol lepunk ki egy F-gombbal, allitsuk le
         # a firmware loopjat (kulonben a gepen tovabb menne az effekt).
         self._leave_light_test_if_needed()
         self._leave_analog_test_if_needed()
         self.screen = "main"
-        self.cursor = idx
-        self._activate_main_item()
+        self.cursor = 0
+        self._activate_item(self.FKEY_TARGETS[self.FKEYS.index(key)])
 
     def _release_sound_device(self):
         """Visszaadja a hangeszkozt: a videokat az mpv jatssza, a kulso
@@ -438,8 +467,9 @@ class ServiceMenuController:
     ))
 
     def _activate_main_item(self):
-        """A kurzoron allo fomenu-pont vegrehajtasa (Enter es F-gomb kozos utja)."""
-        target, _ = self.MAIN_ITEMS[self.cursor]
+        self._activate_item(self.MAIN_ITEMS[self.cursor][0])
+
+    def _activate_item(self, target):
         if target in self.HANDS_OVER_THE_MACHINE and target != "shutdown_confirm":
             self._release_sound_device()
         if target == "exit":
@@ -458,6 +488,26 @@ class ServiceMenuController:
             self.should_launch_raspi_config = True
         elif target == "find_arduino":
             self._handle_find_arduino()
+        elif target == "gui_update":
+            self.gui_update_worker = None
+            self.screen = target
+            self.cursor = 0
+        elif target == "wifi":
+            self._go_wifi()
+        elif target == "light_test":
+            self._enter_light_test()
+        elif target == "analog_test":
+            self._enter_analog_test()
+        elif target == "sensor_auto":
+            self._toggle_automatic_sensor_logging()
+        elif target == "sensor_logging":
+            self._toggle_sensor_logging()
+        elif target == "full_logging":
+            self._toggle_full_logging()
+        elif target == "log_upload":
+            self._start_log_upload()
+        elif target == "log_archive_clear":
+            self._clear_log_archive()
         else:
             self.screen = target
             self.cursor = 0
@@ -486,7 +536,8 @@ class ServiceMenuController:
             self.last_input_at = time.monotonic()
             self.last_input_was_cabinet = bool(
                 getattr(event, "cabinet", False))
-            handler = getattr(self, f"_handle_{self.screen}", None)
+            handler = (self._handle_group if self.screen in self.GROUP_ITEMS
+                       else getattr(self, f"_handle_{self.screen}", None))
             if handler:
                 elotte = self._sound_state()
                 self._sound_played = False
@@ -542,16 +593,17 @@ class ServiceMenuController:
             self._release_sound_device()
             self.should_exit = True
 
-    def _handle_diagnostics(self, event):
-        count = len(self.get_diagnostic_items())
+    def _handle_group(self, event):
+        items = self.GROUP_ITEMS[self.screen]
+        count = len(items)
         if event.key == pygame.K_ESCAPE:
-            self._go_main()
+            self._go_parent()
         elif event.key == pygame.K_UP:
             self.cursor = (self.cursor - 1) % count
         elif event.key == pygame.K_DOWN:
             self.cursor = (self.cursor + 1) % count
         elif event.key == pygame.K_RETURN:
-            self._activate_diagnostic_item()
+            self._activate_item(items[self.cursor][0])
 
     def report_firmware_update(self, exit_code):
         """A kulon updater eredmenye a menuben. A sajat kepernyoje 3
@@ -563,28 +615,9 @@ class ServiceMenuController:
             self.status_message = (
                 "Firmware frissites: SIKERTELEN - reszletek a naploban")
 
-    def _handle_updates(self, event):
-        if event.key == pygame.K_ESCAPE:
-            self._go_main()
-        elif event.key == pygame.K_UP:
-            self.cursor = (self.cursor - 1) % len(self.UPDATE_ITEMS)
-        elif event.key == pygame.K_DOWN:
-            self.cursor = (self.cursor + 1) % len(self.UPDATE_ITEMS)
-        elif event.key == pygame.K_RETURN:
-            target, _ = self.UPDATE_ITEMS[self.cursor]
-            if target == "firmware_update":
-                self._release_sound_device()
-                self.should_launch_firmware_update = True
-            elif target == "find_arduino":
-                self._handle_find_arduino()
-            else:
-                self.gui_update_worker = None
-                self.screen = "gui_update"
-
     def _handle_gui_update(self, event):
         if event.key == pygame.K_ESCAPE:
-            self.screen = "updates"
-            self.cursor = 0
+            self._go_parent()
         elif event.key == pygame.K_RETURN:
             munkas = self.gui_update_worker
             if munkas is None:
@@ -698,34 +731,14 @@ class ServiceMenuController:
 
     def _handle_shutdown_confirm(self, event):
         if event.key == pygame.K_ESCAPE:
-            self._go_main()
+            self._go_parent()
         elif event.key in (pygame.K_UP, pygame.K_DOWN):
             self.shutdown_cursor = 1 - self.shutdown_cursor
         elif event.key == pygame.K_RETURN:
             if self.shutdown_cursor == 1:
                 self.should_shutdown = True
             else:
-                self._go_main()
-
-    def _activate_diagnostic_item(self):
-        target, _ = self.get_diagnostic_items()[self.cursor]
-        if target == "light_test":
-            self._enter_light_test()
-        elif target == "analog_test":
-            self._enter_analog_test()
-        elif target == "sensor_logging":
-            self._toggle_sensor_logging()
-        elif target == "full_logging":
-            self._toggle_full_logging()
-        elif target == "log_upload":
-            self._start_log_upload()
-        elif target == "log_archive_clear":
-            self._clear_log_archive()
-        elif target == "wifi":
-            self._go_wifi()
-        else:
-            self.screen = target
-            self.cursor = 0
+                self._go_parent()
 
     # --- Halozat / WiFi -----------------------------------------------
     #
@@ -893,7 +906,7 @@ class ServiceMenuController:
         elemek = self.get_wifi_items()
         count = max(1, len(elemek))
         if event.key == pygame.K_ESCAPE:
-            self._go_diagnostics()
+            self._go_parent()
         elif event.key == pygame.K_UP:
             self.cursor = (self.cursor - 1) % count
         elif event.key == pygame.K_DOWN:
@@ -1031,42 +1044,46 @@ class ServiceMenuController:
             self.screen = "wifi"
             self.cursor = 0
 
-    def _go_diagnostics(self):
-        """Vissza az almenube (nem a fomenube) - a teszt-kepernyokrol ESC."""
-        self.screen = "diagnostics"
-        self.cursor = 0
-
     # --- Hatterben futo szenzor-diagnosztikai naplozas -----------------
 
-    def get_diagnostic_items(self):
-        """Dinamikus lista, hogy az ON/OFF allapot mindig latszodjon."""
-        active = bool(
-            self.serial_reader is not None
-            and getattr(self.serial_reader, "sensor_logging_active", False)
-        )
-        full_on = bool(
-            self.serial_reader is not None
-            and getattr(self.serial_reader, "full_logging_active", False)
-        )
+    def group_items(self, group):
+        if group != "logs":
+            return self.GROUP_ITEMS[group]
+        reader = self.serial_reader
+        active = getattr(reader, "sensor_logging_active", False)
+        automatic = getattr(reader, "automatic_sensor_logging", False)
+        full_on = getattr(reader, "full_logging_active", False)
         archived = self._archive_count()
         result = []
-        for target, label in self.DIAGNOSTIC_ITEMS:
-            if target == "sensor_logging":
-                label = f"Szenzor naplozas: {'ON' if active else 'OFF'}"
+        for target, label in self.GROUP_ITEMS[group]:
+            if target == "sensor_auto":
+                label += " · BE" if automatic else " · KI"
+            elif target == "sensor_logging":
+                label = "Rögzítés leállítása" if active else "Kézi rögzítés indítása"
             elif target == "full_logging":
-                label = f"Teljes naplozas: {'ON' if full_on else 'OFF'}"
+                label += " · BE" if full_on else " · KI"
             elif target == "log_upload":
                 if self._upload_thread is not None and self._upload_thread.is_alive():
-                    label = "Naplok feltoltese - FOLYAMATBAN..."
+                    label += " · folyamatban"
                 else:
                     waiting = self._pending_upload_count()
-                    label = (f"Naplok feltoltese ({waiting} var)" if waiting
-                             else "Naplok feltoltese (nincs uj)")
+                    label += f" · {waiting} vár" if waiting else " · nincs új"
             elif target == "log_archive_clear":
-                label = (f"Archivalt naplok torlese ({archived} db)" if archived
-                         else "Archivalt naplok torlese (ures)")
+                label += f" · {archived} db" if archived else " · üres"
             result.append((target, label))
         return result
+
+    def sensor_logging_status(self):
+        reader = self.serial_reader
+        if getattr(reader, "sensor_logging_active", False):
+            if getattr(reader, "sensor_logging_streaming", False):
+                return "Rögzítés folyamatban", True
+            return "Várakozás a firmware visszajelzésére", False
+        if getattr(reader, "sensor_log_capture_error", ""):
+            return "A rögzítés hibával leállt", False
+        if getattr(reader, "automatic_sensor_logging", False):
+            return "A következő játékindításra vár", False
+        return "Automatikus rögzítés kikapcsolva", False
 
     # --- Teljes naplozas, feltoltes, archivum -------------------------
     #
@@ -1322,7 +1339,7 @@ class ServiceMenuController:
             return
         self._ask_confirm("log_archive_clear",
                           "Torlod a %d archivalt naplot?" % count,
-                          "Igen, torles", "diagnostics",
+                          "Igen, torles", self.screen,
                           detail="Csak a MAR FELTOLTOTT naplok archivuma.")
 
     def _do_clear_log_archive(self):
@@ -1384,6 +1401,21 @@ class ServiceMenuController:
         else:
             reason = getattr(reader, "sensor_log_last_error", "ismeretlen hiba")
             self.status_message = f"Nem indult el: {reason}"
+
+    def _toggle_automatic_sensor_logging(self):
+        reader = self.serial_reader
+        if reader is None:
+            self._refuse("A szenzornaplózás nem érhető el.")
+            return
+        enabled = not reader.automatic_sensor_logging
+        try:
+            reader.set_automatic_sensor_logging(enabled)
+        except OSError as exc:
+            self._refuse(f"A beállítás nem menthető: {exc}")
+            return
+        self._play("confirm")
+        self.status_message = ("Automatikus naplózás bekapcsolva." if enabled
+                               else "Automatikus naplózás kikapcsolva.")
 
     def handle_sensor_log_event(self, event):
         """A firmware START/STOP nyugtazasainak menu-statusza."""
@@ -1625,7 +1657,7 @@ class ServiceMenuController:
         count = 0 if save_row is None else save_row + 1
         if event.key == pygame.K_ESCAPE:
             self._leave_analog_test_if_needed()
-            self._go_diagnostics()
+            self._go_parent()
         elif event.key == pygame.K_r:
             self._start_analog_stream()
         elif not count:
@@ -1697,7 +1729,7 @@ class ServiceMenuController:
             # Korabban innen egyenesen az attract-loopba lepett ki, ami a
             # gep elott allva csapda volt: ugyanaz a piros gomb hol egy
             # szintet lepett, hol kivagott a menubol.
-            self._go_main()
+            self._go_parent()
 
     def _do_hiscore_delete(self):
         if self._pending_delete_index is not None:
@@ -1740,7 +1772,7 @@ class ServiceMenuController:
                 "Igen, torles",
                 "thanks_edit")
         elif event.key == pygame.K_ESCAPE:
-            self._go_main()
+            self._go_parent()
 
     def _do_thanks_delete(self):
         if 0 <= self.cursor < len(self.thanks_manager.names):
@@ -1857,7 +1889,7 @@ class ServiceMenuController:
 
     def _handle_input_test(self, event):
         if event.key == pygame.K_ESCAPE:
-            self._go_diagnostics()
+            self._go_parent()
 
     def _handle_find_arduino(self):
         """Nem sub-screen, hanem egy azonnali akcio: lefuttatja az
@@ -1873,7 +1905,7 @@ class ServiceMenuController:
 
     def _handle_serial_monitor(self, event):
         if event.key == pygame.K_ESCAPE:
-            self._go_diagnostics()
+            self._go_parent()
 
     def particle_reset_row(self):
         """Az utolso parameter utani sor maga a visszaallitas muvelete.
@@ -1905,7 +1937,7 @@ class ServiceMenuController:
         elif event.key == pygame.K_r:
             self._do_particle_reset()
         elif event.key == pygame.K_ESCAPE:
-            self._go_main()
+            self._go_parent()
 
     def _do_particle_reset(self):
         self.particle_settings.reset_defaults()
@@ -1914,7 +1946,7 @@ class ServiceMenuController:
     def _handle_minigame_difficulty(self, event):
         if self.minigame_settings is None:
             if event.key == pygame.K_ESCAPE:
-                self._go_main()
+                self._go_parent()
             return
         games = self.minigame_settings.GAMES
         reset_row = len(games)
@@ -1944,7 +1976,7 @@ class ServiceMenuController:
             self.minigame_settings.reset_normal(game_id)
             self.status_message = "NORMAL visszaallitva"
         elif event.key == pygame.K_ESCAPE:
-            self._go_main()
+            self._go_parent()
 
     def _do_minigame_reset(self):
         for game_id, _label in self.minigame_settings.GAMES:
@@ -1997,7 +2029,7 @@ class ServiceMenuController:
         count = len(self.light_effects)
         if event.key == pygame.K_ESCAPE:
             self._send_light_stop()
-            self._go_diagnostics()
+            self._go_parent()
         elif count:
             if event.key in (pygame.K_LEFT, pygame.K_UP):
                 self.cursor = (self.cursor - 1) % count
@@ -2011,7 +2043,7 @@ class ServiceMenuController:
 
     def _handle_version_info(self, event):
         if event.key == pygame.K_ESCAPE:
-            self._go_main()
+            self._go_parent()
 
     # --- tartalom-eloallitas a render_service_menu-hoz ---
 

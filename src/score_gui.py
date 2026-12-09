@@ -596,7 +596,7 @@ class ScoreGUI:
     BEAT_SCORE_SPARK_GRAVITY = 260.0
 
     # --- SZERVIZ MENU (Ctrl+M) ---
-    SERVICE_MENU_BG_COLOR = (10, 20, 60)
+    SERVICE_MENU_BG_COLOR = (20, 23, 26)
 
     # --- PRESS START (attract-mode) képernyő layout ---
     # Zöld sugárirányú háttér (ugyanaz, mint a name entry képernyőn),
@@ -3544,10 +3544,14 @@ class ScoreGUI:
         "particle_editor": "PARTICLE",
         "minigame_difficulty": "MINIGAME DIFFICULTY",
         "diagnostics": "DIAGNOSZTIKA",
+        "logs": "NAPLÓK",
+        "game_content": "JÁTÉK ÉS TARTALOM",
+        "editors": "SZERKESZTŐK",
+        "system": "RENDSZER",
         "light_test": "LIGHT TEST",
         "analog_test": "ANALOG TESZT",
         "version_info": "VERZIO",
-        "updates": "FIRMWARE FRISSITES",
+        "updates": "FRISSÍTÉSEK ÉS VERZIÓK",
         "gui_update": "GUI FRISSITES",
         "shutdown_confirm": "LEALLITAS",
         "wifi": "HALOZAT",
@@ -3560,21 +3564,7 @@ class ScoreGUI:
     # Kinek a gyereke - ebbol all ossze a cim-lanc. A "confirm" nem szerepel:
     # barhonnan johet, ezert a hivo kepernyojet (confirm_back) hasznaljuk.
     SERVICE_PARENT = {
-        "hiscore_edit": "main",
-        "thanks_edit": "main",
-        "diagnostics": "main",
-        "particle_editor": "main",
-        "minigame_difficulty": "main",
-        "version_info": "main",
-        "updates": "main",
-        "shutdown_confirm": "main",
         "thanks_add_input": "thanks_edit",
-        "gui_update": "updates",
-        "input_test": "diagnostics",
-        "serial_monitor": "diagnostics",
-        "light_test": "diagnostics",
-        "analog_test": "diagnostics",
-        "wifi": "diagnostics",
         "wifi_profile": "wifi",
         "wifi_scan": "wifi",
         "wifi_add_ssid": "wifi",
@@ -3599,7 +3589,10 @@ class ScoreGUI:
             # A fomenunek nincs szuloje, ezert a .get() allitja meg a
             # jarast; a latott-halmaz pedig egy elirt szulo-bejegyzes
             # okozta vegtelen ciklust fog meg - az a gepet FAGYASZTANA.
-            kepernyo = self.SERVICE_PARENT.get(kepernyo)
+            parent = self.SERVICE_PARENT.get(kepernyo)
+            if parent is None and kepernyo != "main":
+                parent = controller.PARENT_SCREENS.get(kepernyo, "main")
+            kepernyo = parent
         return lanc
 
     HEADER_X = 30
@@ -3648,14 +3641,116 @@ class ScoreGUI:
         pygame.draw.line(self.screen, (80, 80, 90), (30, 60),
                          (self.SCREEN_W - 30, 60), 2)
 
+    def _service_text(self, text, font, color, x, y, width):
+        if font.size(text)[0] > width:
+            while text and font.size(text + "…")[0] > width:
+                text = text[:-1]
+            text = text.rstrip() + "…"
+        self.screen.blit(font.render(text, True, color), (x, y))
+
+    def _draw_service_overview(self, controller):
+        ink = (246, 241, 232)
+        muted = (177, 175, 169)
+        gold = (255, 207, 121)
+        mint = (154, 227, 188)
+        red = (255, 161, 147)
+        border = (53, 57, 61)
+
+        # A két oldalon azonos magasságú sorok vannak, a kijelölés helye
+        # mutatja, hogy melyik panelt vezérlik éppen a flipperek.
+        root_menu = controller.screen == "main"
+        group = (controller.MAIN_ITEMS[controller.cursor][0]
+                 if root_menu else controller.screen)
+        main_target = "system" if group == "updates" else group
+        labels = dict(controller.MAIN_ITEMS)
+        title = labels.get(group, "Frissítések és verziók")
+        for x, width in ((24, 200), (240, 376)):
+            panel = pygame.Rect(x, 85, width, 302)
+            pygame.draw.rect(self.screen, (27, 30, 34), panel, border_radius=12)
+            pygame.draw.rect(self.screen, border, panel, width=1, border_radius=12)
+
+        self._service_text("C N C   P I N B A L L", self.font_service_hint,
+                           gold, 24, 14, 240)
+        self._service_text("Szervizmenü", self.font_service_title, ink, 24, 34, 300)
+        pygame.draw.line(self.screen, border, (24, 72), (615, 72))
+        if not self._draw_idle_countdown(controller):
+            attached = getattr(controller.serial_reader, "connected", False)
+            color = mint if attached else muted
+            pygame.draw.circle(self.screen, color, (451, 42), 4)
+            self._service_text("Arduino csatlakozva" if attached else "Arduino nem csatlakozik",
+                               self.font_service_hint, color, 463, 35, 155)
+
+        def row(label, x, y, width, active=False, dim=False, danger=False):
+            if active or dim:
+                pygame.draw.rect(self.screen, (56, 44, 31) if active else (38, 37, 37),
+                                 (x, y, width, 34), border_radius=7)
+                if active:
+                    pygame.draw.rect(self.screen, gold, (x + 1, y + 7, 3, 20),
+                                     border_radius=2)
+            color = red if danger else gold if active or dim else ink
+            self._service_text(label, self.font_service_item, color, x + 12, y + 7, width - 23)
+
+        for index, (target, label) in enumerate(controller.MAIN_ITEMS):
+            y = 96 + index * 38 + (15 if target in ("exit", "shutdown_confirm") else 0)
+            if target == "exit":
+                pygame.draw.line(self.screen, border, (36, y - 7), (212, y - 7))
+            row(label, 33, y, 182, root_menu and target == main_target,
+                not root_menu and target == main_target, target == "shutdown_confirm")
+
+        self._service_text(title, self.font_service_title, ink, 257, 103, 342)
+        if group == "shutdown_confirm":
+            self._service_text("Biztosan leállítod a Raspberry Pi-t?",
+                               self.font_service_item, muted, 257, 151, 342)
+            if not root_menu:
+                row("Mégse / vissza", 251, 182, 354, controller.shutdown_cursor == 0)
+                row("Igen, leállítás", 251, 221, 354, controller.shutdown_cursor == 1,
+                    danger=True)
+            self._service_text("A tápot a Pi leállása után kapcsold ki.",
+                               self.font_service_hint, muted, 257, 278, 342)
+        elif group == "exit":
+            self._service_text("Visszatérés az attract képernyőre.",
+                               self.font_service_item, muted, 257, 151, 342)
+        else:
+            for index, (_, label) in enumerate(controller.group_items(group)):
+                row(label, 251, 145 + index * 37, 354,
+                    not root_menu and index == controller.cursor)
+            if group == "logs":
+                message, recording = controller.sensor_logging_status()
+                color = mint if recording else gold
+                pygame.draw.line(self.screen, border, (257, 337), (598, 337))
+                pygame.draw.circle(self.screen, color, (264, 359), 4)
+                self._service_text(message, self.font_service_hint, color, 276, 351, 317)
+        if root_menu:
+            now = pygame.time.get_ticks()
+            previous = getattr(self, "_service_preview_group", group)
+            if previous != group:
+                self._service_preview_changed = now
+            self._service_preview_group = group
+            elapsed = now - getattr(self, "_service_preview_changed", now - 120)
+            if elapsed < 120:
+                veil = pygame.Surface((354, 273))
+                veil.fill((27, 30, 34))
+                veil.set_alpha(round(66 * (1 - elapsed / 120)))
+                self.screen.blit(veil, (251, 100))
+        else:
+            self._service_preview_group = main_target
+            self._service_preview_changed = -120
+        if controller.status_message:
+            self._service_text(controller.status_message, self.font_service_item,
+                               mint, 25, 401, 590)
+        pygame.draw.line(self.screen, border, (24, 437), (615, 437))
+        self._draw_button_legend(controller)
+
     def render_service_menu(self, controller):
-        """Titkos szerviz menu (Ctrl+M) - egyszeru, sotet, sok-soros
-        listakent renderelt kepernyo (nem Modak font, ez nem a jatek
-        markazott felulete, hanem egy rejtett utility)."""
+        """A kétpaneles menü és a szervizeszközök megjelenítése."""
         if not self.active:
             return
 
         self.screen.fill(self.SERVICE_MENU_BG_COLOR)
+        if (controller.screen in ("main", "shutdown_confirm")
+                or controller.screen in controller.GROUP_ITEMS):
+            self._draw_service_overview(controller)
+            return
 
         # Eloszor a visszaszamlalas, hogy a cim-lanc tudja, mennyi hely
         # marad neki jobbra - igy a ketto sosem ir egymasra.
@@ -3666,19 +3761,7 @@ class ScoreGUI:
         line_h = 28
         hint = ""
 
-        if controller.screen == "main":
-            self._draw_service_list(
-                [cimke for _cel, cimke in controller.MAIN_ITEMS],
-                controller.cursor, y, line_h)
-            hint = "Billentyuzetrol az F1-F12 is valaszt."
-
-        elif controller.screen == "updates":
-            self._draw_service_list(
-                [cimke for _cel, cimke in controller.UPDATE_ITEMS],
-                controller.cursor, y, line_h)
-            hint = ""
-
-        elif controller.screen == "gui_update":
+        if controller.screen == "gui_update":
             worker = controller.gui_update_worker
             if worker is None:
                 lines = ["GUI letoltes a Git repobol (csak fast-forward).",
@@ -3689,16 +3772,6 @@ class ScoreGUI:
                 hint = "" if worker.done else "Frissites folyamatban..."
             for i, line in enumerate(lines):
                 self._draw_service_line(line[:70], y + i * line_h, False)
-
-        elif controller.screen == "shutdown_confirm":
-            self._draw_service_line("Biztosan leallitod a Raspberry Pi-t?", y, False)
-            self._draw_service_line("Megse / vissza", y + line_h * 2,
-                                    controller.shutdown_cursor == 0)
-            self._draw_service_line("Igen, leallitas", y + line_h * 3,
-                                    controller.shutdown_cursor == 1)
-            self._draw_service_line("A tapot csak a Pi leallasa utan kapcsold ki.",
-                                    y + line_h * 5, False)
-            hint = ""
 
         elif controller.screen == "hiscore_edit":
             # Ket hasabos sorok (nev balra, pontszam jobbra), ezert itt
@@ -3878,12 +3951,6 @@ class ScoreGUI:
                 self._draw_service_line(">> MINDET NORMAL-RA",
                                         y + reset_row * row_h,
                                         controller.cursor == reset_row)
-            hint = ""
-
-        elif controller.screen == "diagnostics":
-            self._draw_service_list(
-                [cimke for _cel, cimke in controller.get_diagnostic_items()],
-                controller.cursor, y, line_h)
             hint = ""
 
         elif controller.screen == "analog_test":

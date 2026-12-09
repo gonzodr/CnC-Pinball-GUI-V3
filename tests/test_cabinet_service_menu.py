@@ -88,15 +88,16 @@ class CabinetServiceMenuTests(unittest.TestCase):
 
     def test_guitar_chart_editor_sets_external_launch_flag(self):
         menu = object.__new__(ServiceMenuController)
+        menu.screen = "editors"
         menu.cursor = next(
-            index for index, (target, _label) in enumerate(menu.MAIN_ITEMS)
+            index for index, (target, _label) in enumerate(menu.GROUP_ITEMS["editors"])
             if target == "guitar_chart_editor"
         )
         menu.should_launch_guitar_chart_editor = False
         menu.should_launch_firmware_update = False
         menu.should_launch_light_editor = False
         menu.should_exit = False
-        menu._activate_main_item()
+        menu.handle_cabinet_input("SERVICE_BACK")
         self.assertTrue(menu.should_launch_guitar_chart_editor)
 
 

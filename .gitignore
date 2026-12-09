@@ -21,6 +21,8 @@ src/munchies_hiscores.json
 src/puff_hiscores.json
 src/team_hiscores.json
 src/particle_settings.json
+src/sensor_log_auto
+src/sensor_log_auto.tmp
 
 # Szervizmenuvel keszitett, gepenkenti szenzor-diagnosztikai naplok
 logs/diagnostics/*.csv

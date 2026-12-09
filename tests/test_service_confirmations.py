@@ -249,7 +249,8 @@ class HiscoreFootgunTests(unittest.TestCase):
         # minden mas kepernyon egy szintet lep vissza.
         c = menu("hiscore_edit")
         piros(c)
-        self.assertEqual(c.screen, "main")
+        self.assertEqual(c.screen, "game_content")
+        self.assertEqual(c.GROUP_ITEMS[c.screen][c.cursor][0], "hiscore_edit")
         self.assertFalse(c.should_exit)
 
     def test_an_empty_table_cannot_be_asked_to_delete_a_row(self):
@@ -375,7 +376,8 @@ class NoHiddenKeysTests(unittest.TestCase):
         from score_gui import ScoreGUI
         for kepernyo in ScoreGUI.SERVICE_TITLES:
             self.assertTrue(
-                hasattr(ServiceMenuController, "_handle_%s" % kepernyo),
+                kepernyo in ServiceMenuController.GROUP_ITEMS
+                or hasattr(ServiceMenuController, "_handle_%s" % kepernyo),
                 "nincs kezeloje: %s" % kepernyo)
 
 

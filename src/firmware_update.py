@@ -32,12 +32,13 @@ ARDUINO_CLI = arduino_port.ARDUINO_CLI_PATH
 FQBN = "arduino:avr:mega"
 
 SCREEN_W, SCREEN_H = 640, 480
-BG_COLOR = (12, 18, 34)
+BG_COLOR = (20, 23, 26)
 TEXT_COLOR = (220, 220, 225)
 DIM_COLOR = (140, 140, 155)
 OK_COLOR = (120, 220, 120)
 ERR_COLOR = (255, 110, 110)
 WARN_COLOR = (255, 210, 60)
+UPDATE_STAGES = ("Letöltés", "Fordítás", "Feltöltés")
 
 
 class Worker:
@@ -46,6 +47,7 @@ class Worker:
         self._lock = threading.Lock()
         self.done = False
         self.success = None
+        self.stage = -1
 
     def log(self, text, color=TEXT_COLOR):
         with self._lock:
@@ -90,6 +92,7 @@ class Worker:
 
         port = self.detect_port()
 
+        self.stage = 0
         self.log("")
         self.log("Git pull --ff-only...", WARN_COLOR)
         if self.run_cmd(["git", "pull", "--ff-only"], cwd=FIRMWARE_DIR) != 0:
@@ -98,6 +101,7 @@ class Worker:
             return
 
         self.log("")
+        self.stage = 1
         self.log("Forditas...", WARN_COLOR)
         if self.run_cmd([ARDUINO_CLI, "compile", "--fqbn", FQBN, FIRMWARE_DIR]) != 0:
             self.log("Forditas sikertelen!", ERR_COLOR)
@@ -112,6 +116,7 @@ class Worker:
             return
 
         self.log("")
+        self.stage = 2
         self.log(f"Feltoltes ({port})...", WARN_COLOR)
         if self.run_cmd([ARDUINO_CLI, "upload", "-p", port, "--fqbn", FQBN, FIRMWARE_DIR]) != 0:
             self.log("Feltoltes sikertelen!", ERR_COLOR)
@@ -220,7 +225,7 @@ def main():
             running = False
 
         screen.fill(BG_COLOR)
-        title = title_font.render("FIRMWARE UPDATE", True, (255, 255, 255))
+        title = title_font.render("ARDUINO-FRISSÍTÉS", True, (255, 255, 255))
         screen.blit(title, (20, 16))
         felirat, szin = visszaszamlalas_felirat(
             worker.success, hatralevo_mp(kesz_ota, most))
@@ -229,12 +234,24 @@ def main():
             screen.blit(szamlalo, szamlalo.get_rect(right=SCREEN_W - 20, top=16))
         pygame.draw.line(screen, (80, 80, 90), (20, 50), (SCREEN_W - 20, 50), 2)
 
+        stage, done, success = worker.stage, worker.done, worker.success
+        for index, name in enumerate(UPDATE_STAGES):
+            x = 20 + 202 * index
+            if index < stage or (index == stage and done and success):
+                label, color = "kész", OK_COLOR
+            elif index == stage:
+                label, color = ("hiba", ERR_COLOR) if done else ("folyamatban", WARN_COLOR)
+            else:
+                label, color = ("kihagyva" if done else "vár"), DIM_COLOR
+            pygame.draw.rect(screen, (29, 33, 37), (x, 62, 196, 38), border_radius=6)
+            screen.blit(font.render(f"{name} · {label}", True, color), (x + 10, 73))
+
         lines = worker.get_lines()
         line_h = 18
-        max_visible = (SCREEN_H - 70) // line_h
+        max_visible = (SCREEN_H - 122) // line_h
         for i, (text, color) in enumerate(lines[-max_visible:]):
             surf = font.render(text[:76], True, color)
-            screen.blit(surf, (20, 60 + i * line_h))
+            screen.blit(surf, (20, 112 + i * line_h))
 
         present()
         clock.tick(20)
