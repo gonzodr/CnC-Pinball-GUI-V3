@@ -3552,6 +3552,8 @@ class ScoreGUI:
         "analog_test": "ANALOG TESZT",
         "version_info": "VERZIO",
         "updates": "FRISSÍTÉSEK ÉS VERZIÓK",
+        "arduino_ports": "ARDUINO-PORTOK",
+        "arduino_bind": "PORT HOZZÁRENDELÉSE",
         "gui_update": "GUI FRISSITES",
         "shutdown_confirm": "LEALLITAS",
         "wifi": "HALOZAT",
@@ -3564,6 +3566,8 @@ class ScoreGUI:
     # Kinek a gyereke - ebbol all ossze a cim-lanc. A "confirm" nem szerepel:
     # barhonnan johet, ezert a hivo kepernyojet (confirm_back) hasznaljuk.
     SERVICE_PARENT = {
+        "arduino_ports": "system",
+        "arduino_bind": "arduino_ports",
         "thanks_add_input": "thanks_edit",
         "wifi_profile": "wifi",
         "wifi_scan": "wifi",
@@ -3688,11 +3692,12 @@ class ScoreGUI:
         else:
             self._service_text(network_label, self.font_service_hint, muted, 251, 36, 182)
         if not self._draw_idle_countdown(controller):
-            attached = getattr(controller.serial_reader, "connected", False)
-            color = mint if attached else muted
-            pygame.draw.circle(self.screen, color, (451, 42), 4)
-            self._service_text("Arduino csatlakozva" if attached else "Arduino nem csatlakozik",
-                               self.font_service_hint, color, 463, 35, 155)
+            for index, (panel, message, available) in enumerate(controller.arduino_labels()):
+                y = 27 + index * 21
+                color = mint if available else muted
+                pygame.draw.circle(self.screen, color, (451, y + 7), 4)
+                self._service_text(f"{panel} · {message}", self.font_service_hint,
+                                   color, 463, y, 155)
 
         def row(label, x, y, width, active=False, dim=False, danger=False):
             if active or dim:
@@ -3775,7 +3780,17 @@ class ScoreGUI:
         line_h = 28
         hint = ""
 
-        if controller.screen == "gui_update":
+        if controller.screen == "arduino_ports":
+            self._draw_service_list(controller.arduino_port_rows(), controller.cursor, y, line_h)
+            hint = "Válassz panelt a kézi port-hozzárendeléshez."
+
+        elif controller.screen == "arduino_bind":
+            rows = [f"{board.address} · {board.label}"
+                    for board in getattr(controller, "arduino_candidates", ())]
+            self._draw_service_list(rows, controller.cursor, y, line_h)
+            hint = f"Válaszd ki a(z) {controller.arduino_binding_label()} USB-portját."
+
+        elif controller.screen == "gui_update":
             worker = controller.gui_update_worker
             if worker is None:
                 lines = ["GUI letoltes a Git repobol (csak fast-forward).",

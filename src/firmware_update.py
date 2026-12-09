@@ -12,11 +12,15 @@ A tenyleges munka kulon szalon fut, hogy a kepernyo a hosszabb lepesek
 (forditas, feltoltes) alatt is frissuljon, ne fagyjon le.
 """
 
+import argparse
+import hashlib
 import math
 import os
+from pathlib import Path
 import subprocess
 import sys
 import threading
+from tempfile import TemporaryDirectory
 
 import pygame
 
@@ -29,7 +33,9 @@ if sys.platform.startswith("linux") and not _has_x11_or_wayland:
 
 FIRMWARE_DIR = os.environ.get("CNC_FIRMWARE_DIR", os.path.expanduser("~/CnC_firmware4"))
 ARDUINO_CLI = arduino_port.ARDUINO_CLI_PATH
-FQBN = "arduino:avr:mega"
+INSTALLED_PATH = Path(__file__).with_name("firmware_installed.json")
+SKETCH_DIRS = {"mega": ".", "uno": "servo_uno"}
+UNO_SERVO_LIBRARY = "Servo@1.2.2"
 
 SCREEN_W, SCREEN_H = 640, 480
 BG_COLOR = (20, 23, 26)
@@ -39,15 +45,32 @@ OK_COLOR = (120, 220, 120)
 ERR_COLOR = (255, 110, 110)
 WARN_COLOR = (255, 210, 60)
 UPDATE_STAGES = ("Letöltés", "Fordítás", "Feltöltés")
+EXIT_PARTIAL = 3
+
+def firmware_signature(sketch, fqbn):
+    """Hash the files Arduino builds for this sketch, including its src/ tree."""
+    digest = hashlib.sha256(fqbn.encode())
+    if fqbn == arduino_port.BOARD_FQBN["uno"]:
+        digest.update(UNO_SERVO_LIBRARY.encode())
+    extensions = {".ino", ".pde", ".c", ".cpp", ".s", ".h", ".hpp", ".hh", ".tpp", ".ipp"}
+    sources = list(sketch.iterdir()) + list((sketch / "src").rglob("*"))
+    for path in sorted(sources):
+        if path.is_file() and (path.suffix.lower() in extensions
+                               or path.name in ("sketch.yaml", "sketch.json")):
+            digest.update(path.relative_to(sketch).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
 
 
 class Worker:
-    def __init__(self):
+    def __init__(self, target="all"):
         self._lines = []
         self._lock = threading.Lock()
         self.done = False
         self.success = None
         self.stage = -1
+        self.target = target
+        self.pending = False
 
     def log(self, text, color=TEXT_COLOR):
         with self._lock:
@@ -73,24 +96,9 @@ class Worker:
         proc.wait()
         return proc.returncode
 
-    def detect_port(self):
-        self.log("Arduino port keresese...", WARN_COLOR)
-        port, label = arduino_port.detect_port()
-        if port:
-            self.log(f"Talalva: {port} ({label})", OK_COLOR)
-            # Elmentjuk, hogy a fo GUI SerialReader-e legkozelebb (barmilyen
-            # ujracsatlakozasi probalkozasnal) ezt hasznalja majd a
-            # konstruktorban kapott alapertelmezett helyett.
-            arduino_port.save_port(port)
-        else:
-            self.log(f"Nem talalhato csatlakoztatott Arduino ({label}).", WARN_COLOR)
-        return port
-
     def run(self):
         self.log("=== Firmware update inditasa ===", WARN_COLOR)
         self.log("")
-
-        port = self.detect_port()
 
         self.stage = 0
         self.log("")
@@ -100,30 +108,58 @@ class Worker:
             self._finish(False)
             return
 
-        self.log("")
-        self.stage = 1
-        self.log("Forditas...", WARN_COLOR)
-        if self.run_cmd([ARDUINO_CLI, "compile", "--fqbn", FQBN, FIRMWARE_DIR]) != 0:
-            self.log("Forditas sikertelen!", ERR_COLOR)
-            self._finish(False)
-            return
-        self.log("Forditas OK.", OK_COLOR)
+        installed = arduino_port.read_settings(INSTALLED_PATH)
+        boards = arduino_port.resolve_boards(arduino_port.list_boards())
+        roles = SKETCH_DIRS if self.target == "all" else (self.target,)
+        processed, success = False, True
+        for role in roles:
+            board = boards.get(role)
+            label = arduino_port.BOARD_LABEL[role]
+            if board is None:
+                self.log(f"{label} · függőben, nincs azonosított port", WARN_COLOR)
+                self.pending = True
+                continue
+            processed = True
+            if not self.update_board(role, board, installed):
+                success = False
+        self._finish(processed and success)
 
-        if not port:
-            self.log("")
-            self.log("Feltoltes kihagyva (nincs csatlakoztatott Arduino).", WARN_COLOR)
-            self._finish(True)
-            return
+    def update_board(self, role, board, installed):
+        label = arduino_port.BOARD_LABEL[role]
+        fqbn = arduino_port.BOARD_FQBN[role]
+        sketch = Path(FIRMWARE_DIR).resolve() / SKETCH_DIRS[role]
+        stamp = {"identity": board.identity, "signature": firmware_signature(sketch, fqbn)}
+        if installed.get(role) == stamp:
+            self.log(f"{label} · már naprakész", OK_COLOR)
+            return True
 
-        self.log("")
-        self.stage = 2
-        self.log(f"Feltoltes ({port})...", WARN_COLOR)
-        if self.run_cmd([ARDUINO_CLI, "upload", "-p", port, "--fqbn", FQBN, FIRMWARE_DIR]) != 0:
-            self.log("Feltoltes sikertelen!", ERR_COLOR)
-            self._finish(False)
-            return
-        self.log("Feltoltes OK.", OK_COLOR)
-        self._finish(True)
+        with TemporaryDirectory(prefix=f"cnc-{role}-") as build:
+            self.stage = 1
+            if role == "uno" and self.run_cmd(
+                    [ARDUINO_CLI, "lib", "install", UNO_SERVO_LIBRARY]) != 0:
+                self.log("Uno · a Servo könyvtár telepítése sikertelen", ERR_COLOR)
+                return False
+            self.log(f"{label} · fordítás", WARN_COLOR)
+            if self.run_cmd([ARDUINO_CLI, "compile", "--fqbn", fqbn,
+                             "--build-path", build, str(sketch)]) != 0:
+                self.log(f"{label} · fordítás sikertelen", ERR_COLOR)
+                return False
+            current = arduino_port.resolve_boards(arduino_port.list_boards()).get(role)
+            if current is None or current.identity != board.identity:
+                self.log(f"{label} · a kijelölt panel eltűnt, a frissítés függőben maradt", ERR_COLOR)
+                return False
+            self.stage = 2
+            self.log(f"{label} · feltöltés ({current.address})", WARN_COLOR)
+            if self.run_cmd([ARDUINO_CLI, "upload", "-p", current.address, "--fqbn", fqbn,
+                             "--input-dir", build, "--verify", str(sketch)]) != 0:
+                self.log(f"{label} · feltöltés sikertelen", ERR_COLOR)
+                return False
+        installed[role] = stamp
+        arduino_port.write_settings(INSTALLED_PATH, installed)
+        if role not in arduino_port.saved_bindings():
+            arduino_port.bind_board(role, current)
+        self.log(f"{label} · feltöltve", OK_COLOR)
+        return True
 
     def run_safely(self):
         """A szal sosem halhat meg csendben: a visszaszamlalas csak a
@@ -183,17 +219,22 @@ def ideje_kilepni(kesz_ota, most):
     return kesz_ota is not None and most - kesz_ota >= EXIT_COUNTDOWN_SEC * 1000
 
 
-def visszaszamlalas_felirat(success, hatra):
+def visszaszamlalas_felirat(success, hatra, pending=False):
     """Egy pillantassal lathato az eredmeny ES hogy mikor tunik el a kepernyo.
     A log reszletei a journalba is kimennek; itt csak a vegeredmeny szamit."""
     if hatra is None:
         return None, None
+    if success and pending:
+        return "RÉSZLEGES - vissza: %d" % hatra, WARN_COLOR
     if success:
         return "KESZ - vissza: %d" % hatra, OK_COLOR
     return "HIBA - vissza: %d" % hatra, ERR_COLOR
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--target", choices=("all", *SKETCH_DIRS), default="all")
+    args = parser.parse_args()
     pygame.init()
     # A kabinet Pi 4-en a sima set_mode() texturazott utja nem jut ki a
     # kepernyore (lasd gl_present.py), ezert ez a kulon processz is a kozos
@@ -203,7 +244,7 @@ def main():
     title_font = pygame.font.Font(None, 30)
     clock = pygame.time.Clock()
 
-    worker = Worker()
+    worker = Worker(args.target)
     threading.Thread(target=worker.run_safely, daemon=True).start()
 
     running = True
@@ -228,7 +269,7 @@ def main():
         title = title_font.render("ARDUINO-FRISSÍTÉS", True, (255, 255, 255))
         screen.blit(title, (20, 16))
         felirat, szin = visszaszamlalas_felirat(
-            worker.success, hatralevo_mp(kesz_ota, most))
+            worker.success, hatralevo_mp(kesz_ota, most), worker.pending)
         if felirat:
             szamlalo = title_font.render(felirat, True, szin)
             screen.blit(szamlalo, szamlalo.get_rect(right=SCREEN_W - 20, top=16))
@@ -257,7 +298,7 @@ def main():
         clock.tick(20)
 
     pygame.quit()
-    sys.exit(0 if worker.success else 1)
+    sys.exit((EXIT_PARTIAL if worker.pending else 0) if worker.success else 1)
 
 
 if __name__ == "__main__":

@@ -144,7 +144,6 @@ class MenuFeedbackTests(unittest.TestCase):
 
     def test_failed_pull_never_compiles_or_uploads(self):
         worker = firmware_update.Worker()
-        worker.detect_port = Mock(return_value="/dev/ttyACM0")
         worker.run_cmd = Mock(return_value=1)
         worker.run_safely()
         worker.run_cmd.assert_called_once_with(

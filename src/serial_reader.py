@@ -6,6 +6,8 @@ import os
 import re
 import serial
 import threading
+import subprocess
+import sys
 from pathlib import Path
 from session_logger import SessionLogger
 import queue
@@ -61,6 +63,7 @@ class SerialReader:
         self.baudrate = baudrate
         self.event_queue: "queue.Queue[GameEvent]" = queue.Queue()
         self._stop_flag = threading.Event()
+        self._reconnect_flag = threading.Event()
         self._thread = None
         # (timestamp, nyers sor) parok - MINDEN beerkezo sor, fuggetlenul
         # attol, hogy sikerult-e ervenyes GameEvent-te alakitani. Deque
@@ -71,6 +74,8 @@ class SerialReader:
         # Latched across disconnects: keyboard-only development has no board
         # to ACK an exit, but a game with real hardware must retry on reconnect.
         self.has_connected = False
+        self._mega_identity = None
+        self._mega_scan_at = 0.0
         self._write_lock = threading.Lock()
         # Tartalek heartbeat a soros olvasoszalon. A state machine tovabbra is
         # kuld sajat ALIVE-ot, de egy lassu render/audio/file-IO frame igy nem
@@ -125,6 +130,9 @@ class SerialReader:
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
+    def reconnect(self):
+        self._reconnect_flag.set()
+
     def stop(self, preserve_sensor_log=False):
         self.stop_minigame_heartbeat()
         # Firmware/light editor elott a portot ideiglenesen engedjuk el: a
@@ -143,18 +151,34 @@ class SerialReader:
             self._thread.join(timeout=2)
 
     def _resolve_port(self):
-        """A legutobb elmentett (firmware_update.py vagy a szerviz menu
-        "Arduino keresese" pontja altal detektalt) portot hasznalja, ha van
-        ilyen - kulonben a konstruktorban kapott alapertelmezettre esik
-        vissza. Csak egy kis JSON fajlt olvas be, NEM hiv arduino-cli-t -
-        azt csak a ket fenti, deliberalt/ritka eset teszi, kulonben feleslegesen
-        futna masodpercenkent akkor is, ha nincs Arduino csatlakoztatva."""
-        saved = arduino_port.load_saved_port()
-        return saved if saved else self.port
+        if not sys.platform.startswith("linux"):
+            return self.port
+        identity = arduino_port.saved_bindings().get("mega") or self._mega_identity
+        if identity:
+            return next((port for port, key in arduino_port.usb_identities().items()
+                         if key == identity), None)
+        now = time.monotonic()
+        if now < self._mega_scan_at:
+            return None
+        self._mega_scan_at = now + 5.0
+        try:
+            mega = arduino_port.resolve_boards(arduino_port.list_boards(timeout=1.5)).get("mega")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        if mega:
+            self._mega_identity = mega.identity
+            return mega.address
+        return None
 
     def _run(self):
         while not self._stop_flag.is_set():
+            self._reconnect_flag.clear()
             active_port = self._resolve_port()
+            if self._stop_flag.is_set():
+                return
+            if active_port is None:
+                self._stop_flag.wait(2)
+                continue
             try:
                 with serial.Serial(active_port, self.baudrate, timeout=0.1) as ser:
                     print(f"[serial] csatlakozva: {active_port}")
@@ -169,7 +193,7 @@ class SerialReader:
                     self._service_sensor_log_start(time.monotonic())
                     self._service_sensor_log_stop(time.monotonic())
                     fast_empty = 0
-                    while not self._stop_flag.is_set():
+                    while not self._stop_flag.is_set() and not self._reconnect_flag.is_set():
                         self._service_minigame_heartbeat(time.monotonic())
                         self._service_sensor_log_start(time.monotonic())
                         self._service_sensor_log_stop(time.monotonic())

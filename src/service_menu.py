@@ -37,6 +37,7 @@ LIGHT_EFFECTS_HEADER = os.path.expanduser("~/CnC_firmware4/effect_data.h")
 
 class ServiceMenuController:
     NETWORK_REFRESH_SEC = 10.0
+    ARDUINO_REFRESH_SEC = 5.0
     ANALOG_SAVE_RETRY_SEC = 0.35
     ANALOG_SAVE_TIMEOUT_SEC = 5.0
     # A kuszob-leptetes gyorsitasa. A kabinet gombjai EL-vezereltek: egy
@@ -65,7 +66,9 @@ class ServiceMenuController:
 
     UPDATE_ITEMS = [
         ("gui_update", "GUI frissítése"),
-        ("firmware_update", "Arduino frissítése"),
+        ("firmware_update", "Arduino-frissítések keresése"),
+        ("firmware_mega", "Csak a Mega frissítése"),
+        ("firmware_uno", "Csak az Uno frissítése"),
         ("version_info", "Telepített verziók"),
     ]
 
@@ -96,7 +99,7 @@ class ServiceMenuController:
         "system": (
             ("updates", "Frissítések és verziók"),
             ("wifi", "Wi-Fi-beállítások"),
-            ("find_arduino", "Arduino-port keresése"),
+            ("find_arduino", "Arduino-portok"),
             ("raspi_config", "Raspberry Pi-beállítások"),
         ),
         "updates": UPDATE_ITEMS,
@@ -160,6 +163,7 @@ class ServiceMenuController:
         # --- WiFi kepernyo allapota ---
         self.wifi = WifiManager()
         self.wifi_worker = WifiWorker(self.wifi)
+        self.arduino_scan_enabled = True
         self.network_status_worker = WifiWorker(self.wifi)
         self.wifi_status = {}
         self.wifi_profiles = []
@@ -232,6 +236,7 @@ class ServiceMenuController:
         self._pending_delete_index = None
         self.last_input_at = time.monotonic()
         self.network_status_next_at = 0.0
+        self.arduino_scan_at = 0.0
         self._play("open")
 
     def _go_parent(self):
@@ -258,6 +263,8 @@ class ServiceMenuController:
         "editors":             ("VISSZA", "KIVALASZT", "SOR"),
         "system":              ("VISSZA", "KIVALASZT", "SOR"),
         "updates":             ("VISSZA", "KIVALASZT", "SOR"),
+        "arduino_ports":       ("VISSZA", "HOZZÁRENDELÉS", "SOR"),
+        "arduino_bind":        ("MÉGSE", "MENTÉS", "SOR"),
         "gui_update":          ("VISSZA", "FRISSITES", None),
         "version_info":        ("VISSZA", None, None),
         "input_test":          ("VISSZA", None, None),
@@ -397,7 +404,7 @@ class ServiceMenuController:
         "diagnostics": 1, "logs": 1, "game_content": 1, "editors": 1, "system": 1,
         "hiscore_edit": 2, "thanks_edit": 2,
         "particle_editor": 2, "minigame_difficulty": 2, "version_info": 3,
-        "updates": 2, "shutdown_confirm": 1,
+        "updates": 2, "shutdown_confirm": 1, "arduino_ports": 2, "arduino_bind": 3,
         "thanks_add_input": 3, "gui_update": 3, "input_test": 2,
         "serial_monitor": 2, "light_test": 2, "analog_test": 2, "wifi": 2,
         "wifi_profile": 3, "wifi_scan": 3, "wifi_add_ssid": 3,
@@ -466,7 +473,7 @@ class ServiceMenuController:
     # elott el kell engedni a hangeszkozt.
     HANDS_OVER_THE_MACHINE = frozenset((
         "exit", "firmware_update", "light_editor", "guitar_chart_editor",
-        "raspi_config", "shutdown_confirm",
+        "raspi_config", "shutdown_confirm", "firmware_mega", "firmware_uno",
     ))
 
     def _activate_main_item(self):
@@ -477,10 +484,12 @@ class ServiceMenuController:
             self._release_sound_device()
         if target == "exit":
             self.should_exit = True
-        elif target == "firmware_update":
+        elif target in ("firmware_update", "firmware_mega", "firmware_uno"):
             # Nem valt sub-screen-re - main.py meg ebben a korben eszreveszi
             # a flaget es atadja a vezerlest a kulon firmware_update.py-nak.
             self.should_launch_firmware_update = True
+            self.firmware_target = {"firmware_update": "all",
+                                    "firmware_mega": "mega", "firmware_uno": "uno"}[target]
         elif target == "light_editor":
             # Ugyanaz a mechanizmus, mint a firmware update-nel: main.py
             # inditja el a kulon szerkeszto-appot es adja vissza a kijelzot.
@@ -614,6 +623,8 @@ class ServiceMenuController:
         tortent; a reszletes log a journalba megy."""
         if exit_code == 0:
             self.status_message = "Firmware frissites: KESZ"
+        elif exit_code == 3:
+            self.status_message = "RÉSZLEGES · az egyik panel frissítése függőben maradt"
         else:
             self.status_message = (
                 "Firmware frissites: SIKERTELEN - reszletek a naploban")
@@ -1149,6 +1160,13 @@ class ServiceMenuController:
     network_status_worker = None
     network_status = None
     network_status_next_at = 0.0
+    arduino_scan_enabled = False
+    arduino_scan = None
+    arduino_scan_at = 0.0
+    arduino_ports = ()
+    arduino_resolved = {}
+    arduino_reconnect_pending = False
+    firmware_target = "all"
     wifi_status = {}
     wifi_profiles = []
     wifi_networks = []
@@ -1648,6 +1666,8 @@ class ServiceMenuController:
         self._poll_log_upload()
         self._poll_wifi()
         self._poll_network_indicator(most)
+        if self.arduino_scan_enabled:
+            self._poll_arduino_scan(most)
         self._service_idle_exit(most)
         if self.screen != "analog_test" or not self.analog_save_pending:
             return
@@ -1927,16 +1947,85 @@ class ServiceMenuController:
             self._go_parent()
 
     def _handle_find_arduino(self):
-        """Nem sub-screen, hanem egy azonnali akcio: lefuttatja az
-        arduino-cli-s port-detektalast (max ~1-2s, elfogadhato egy
-        deliberalt, ritka menupontnal), elmenti a talalt portot (ha van),
-        es a status_message-ben mutatja az eredmenyt."""
-        port, label = arduino_port.detect_port()
-        if port:
-            arduino_port.save_port(port)
-            self.status_message = f"Talalva: {port} ({label})"
-        else:
-            self.status_message = f"Nincs Arduino ({label})"
+        self.screen = "arduino_ports"
+        self.cursor = 0
+        self.arduino_scan_at = 0.0
+
+    def _poll_arduino_scan(self, now):
+        if now < self.arduino_scan_at or (self.arduino_scan and self.arduino_scan.is_alive()):
+            return
+        self.arduino_scan_at = now + self.ARDUINO_REFRESH_SEC
+
+        def scan():
+            try:
+                self.arduino_ports = tuple(arduino_port.list_boards())
+                self.arduino_resolved = arduino_port.resolve_boards(self.arduino_ports)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                self.arduino_ports = ()
+                self.arduino_resolved = {}
+
+        self.arduino_scan = threading.Thread(target=scan, daemon=True)
+        self.arduino_scan.start()
+
+    def arduino_labels(self):
+        mega_live = getattr(getattr(self, "serial_reader", None), "connected", False)
+        return [
+            ("Mega", "Csatlakozva" if mega_live else
+             "Elérhető" if "mega" in self.arduino_resolved else "Nincs kapcsolat",
+             mega_live or "mega" in self.arduino_resolved),
+            ("Uno", "Elérhető" if "uno" in self.arduino_resolved else "Nincs kapcsolat",
+             "uno" in self.arduino_resolved),
+        ]
+
+    def arduino_port_rows(self):
+        return [f"{label} · {self.arduino_resolved[role].address}" if role in self.arduino_resolved
+                else f"{label} · nincs azonosított port"
+                for role, label in arduino_port.BOARD_LABEL.items()]
+
+    def arduino_binding_label(self):
+        return arduino_port.BOARD_LABEL.get(getattr(self, "arduino_role", ""), "Arduino")
+
+    def _handle_arduino_ports(self, event):
+        if event.key == pygame.K_ESCAPE:
+            self.screen = "system"
+            self.cursor = next(i for i, item in enumerate(self.GROUP_ITEMS["system"])
+                               if item[0] == "find_arduino")
+        elif event.key in (pygame.K_UP, pygame.K_DOWN):
+            self.cursor = 1 - self.cursor
+        elif event.key == pygame.K_RETURN:
+            self.arduino_role = tuple(arduino_port.BOARD_LABEL)[self.cursor]
+            self.arduino_candidates = tuple(
+                board for board in self.arduino_ports if board.identity
+                and (not board.roles or self.arduino_role in board.roles)
+            )
+            if not self.arduino_candidates:
+                self._refuse("Nincs kiválasztható USB-port.")
+                return
+            self.screen = "arduino_bind"
+            self.cursor = 0
+
+    def _handle_arduino_bind(self, event):
+        if event.key == pygame.K_ESCAPE:
+            self.screen = "arduino_ports"
+            self.cursor = tuple(arduino_port.BOARD_LABEL).index(self.arduino_role)
+        elif event.key in (pygame.K_UP, pygame.K_DOWN):
+            direction = -1 if event.key == pygame.K_UP else 1
+            self.cursor = (self.cursor + direction) % len(self.arduino_candidates)
+        elif event.key == pygame.K_RETURN:
+            board = self.arduino_candidates[self.cursor]
+            if board not in self.arduino_ports:
+                self._refuse("A kiválasztott panel már nem elérhető.")
+                return
+            try:
+                arduino_port.bind_board(self.arduino_role, board)
+            except (OSError, ValueError) as exc:
+                self._refuse(str(exc))
+                return
+            self.arduino_resolved = arduino_port.resolve_boards(self.arduino_ports)
+            self.arduino_reconnect_pending = self.arduino_role == "mega"
+            self.status_message = f"{arduino_port.BOARD_LABEL[self.arduino_role]} portja mentve."
+            self.screen = "arduino_ports"
+            self.cursor = tuple(arduino_port.BOARD_LABEL).index(self.arduino_role)
 
     def _handle_serial_monitor(self, event):
         if event.key == pygame.K_ESCAPE:

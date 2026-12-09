@@ -633,10 +633,12 @@ class WholeScreenTests(PygameTeszt):
         title = next(rect for text, _, rect in rendered if text == "Szervizmenü")
         name, network = next((text, rect) for text, _, rect in rendered
                              if text.startswith("TrumanDevices"))
-        arduino = next(rect for text, _, rect in rendered if text.startswith("Arduino"))
+        arduino = next(rect for text, _, rect in rendered if text.startswith("Mega"))
         self.assertTrue(name.endswith("…"))
         self.assertLess(title.right, network.left)
         self.assertLess(network.right, arduino.left)
+        uno = next(rect for text, _, rect in rendered if text.startswith("Uno"))
+        self.assertLessEqual(arduino.bottom, uno.top)
         self.assertIn("Csatlakozva", [text for text, _, _ in rendered])
 
     def test_no_hint_recites_the_buttons_any_more(self):

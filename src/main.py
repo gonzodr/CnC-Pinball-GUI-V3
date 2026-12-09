@@ -52,7 +52,7 @@ GUITAR_CHART_EDITOR_SCRIPT = os.path.join(
 )
 
 
-def run_firmware_update(gui, serial_reader):
+def run_firmware_update(gui, serial_reader, target="all"):
     """A szerviz menu 'Firmware update' pontja hivja: elengedi a DRM
     kijelzot es a soros portot, majd MEGVARJA a kulon firmware_update.py
     programot (sajat pygame ablak, git pull + arduino-cli compile/upload),
@@ -61,11 +61,14 @@ def run_firmware_update(gui, serial_reader):
     print("[main] firmware update inditasa...")
     kod = None
     gui.release_display()
-    serial_reader.stop(preserve_sensor_log=True)
+    if target != "uno":
+        serial_reader.stop(preserve_sensor_log=True)
     try:
-        kod = subprocess.run([sys.executable, FIRMWARE_UPDATE_SCRIPT]).returncode
+        kod = subprocess.run([sys.executable, FIRMWARE_UPDATE_SCRIPT,
+                              "--target", target]).returncode
     finally:
-        serial_reader.start()
+        if target != "uno":
+            serial_reader.start()
         gui.acquire_display()
         # A kulon program futasa alatt beerkezett leutesek a sorban maradnak.
         # Kiuritjuk oket: kulonben a flash alatt lenyomott Enter itt, a menuben
@@ -270,14 +273,19 @@ def main():
                     for mock_event in mock_input.poll_events(pygame_events):
                         state.handle_event(mock_event)
 
-            # A firmware update flaget MINDKET ag (menun beluli Enter/F7 es
-            # a globalis F7) utan ellenorizni kell.
+            if state.state == AppState.SERVICE_MENU and state.service_menu.arduino_reconnect_pending:
+                state.service_menu.arduino_reconnect_pending = False
+                serial_reader.reconnect()
+                state.resume_cabinet_service()
+
             if state.state == AppState.SERVICE_MENU and state.service_menu.should_launch_firmware_update:
                 state.service_menu.should_launch_firmware_update = False
+                target = state.service_menu.firmware_target
                 state.service_menu.report_firmware_update(
-                    run_firmware_update(gui, serial_reader)
+                    run_firmware_update(gui, serial_reader, target)
                 )
-                state.resume_cabinet_service()
+                if target != "uno":
+                    state.resume_cabinet_service()
                 continue  # ez a korulfordulas mar ne probaljon SERVICE_MENU-t rajzolni
 
             if state.state == AppState.SERVICE_MENU and state.service_menu.should_launch_light_editor:

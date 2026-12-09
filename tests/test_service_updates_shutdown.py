@@ -26,7 +26,8 @@ class ServiceSystemMenuTests(unittest.TestCase):
         self.assertEqual(menu.screen, "updates")
         self.assertFalse(menu.should_launch_firmware_update)
         self.assertEqual([i[0] for i in menu.UPDATE_ITEMS],
-                         ["gui_update", "firmware_update", "version_info"])
+                         ["gui_update", "firmware_update", "firmware_mega",
+                          "firmware_uno", "version_info"])
 
     def test_cabinet_navigation_and_arduino_update(self):
         menu = self.menu()
