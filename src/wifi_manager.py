@@ -156,7 +156,10 @@ class WifiManager:
 
     def status(self):
         ok, out, hiba = self.run("status")
-        return (self.parse_status(out) if ok else {}), hiba
+        status = self.parse_status(out) if ok else {}
+        if status.get("ssid"):
+            status["ssid"] = _unescape(status["ssid"])
+        return status, hiba
 
     def profiles(self):
         ok, out, hiba = self.run("profiles")

@@ -36,6 +36,7 @@ LIGHT_EFFECTS_HEADER = os.path.expanduser("~/CnC_firmware4/effect_data.h")
 
 
 class ServiceMenuController:
+    NETWORK_REFRESH_SEC = 10.0
     ANALOG_SAVE_RETRY_SEC = 0.35
     ANALOG_SAVE_TIMEOUT_SEC = 5.0
     # A kuszob-leptetes gyorsitasa. A kabinet gombjai EL-vezereltek: egy
@@ -159,6 +160,7 @@ class ServiceMenuController:
         # --- WiFi kepernyo allapota ---
         self.wifi = WifiManager()
         self.wifi_worker = WifiWorker(self.wifi)
+        self.network_status_worker = WifiWorker(self.wifi)
         self.wifi_status = {}
         self.wifi_profiles = []
         self.wifi_networks = []
@@ -229,6 +231,7 @@ class ServiceMenuController:
         self.status_message = ""
         self._pending_delete_index = None
         self.last_input_at = time.monotonic()
+        self.network_status_next_at = 0.0
         self._play("open")
 
     def _go_parent(self):
@@ -795,6 +798,34 @@ class ServiceMenuController:
             self.screen = "wifi_scan"
             self.cursor = 0
 
+    def network_indicator(self):
+        """(Hálózatnév, jelerősség, felirat) a szerviz fejlécéhez."""
+        status = self.network_status
+        if status is None:
+            return "", 0, "Wi-Fi ellenőrzése…"
+        if not status:
+            return "", 0, "Wi-Fi állapot nem elérhető"
+        if status.get("state", "").split(" (", 1)[0].lower() != "connected":
+            return "", 0, "Nincs Wi-Fi kapcsolat"
+        name = status.get("ssid") or status.get("profile") or "Wi-Fi"
+        signal = status.get("signal", "")
+        strength = max(0, min(100, int(signal))) if signal.isdecimal() else 0
+        return name, strength, "Csatlakozva"
+
+    def _poll_network_indicator(self, now):
+        worker = self.network_status_worker
+        if worker is None:
+            return
+        result = worker.poll()
+        if result is not None:
+            value, error = result
+            self.network_status = {} if error else value[0]
+            self.network_status_next_at = now + self.NETWORK_REFRESH_SEC
+        if (self.screen in ("main", "shutdown_confirm") or self.screen in self.GROUP_ITEMS):
+            if (now >= self.network_status_next_at
+                    and worker.start("Wi-Fi státusz", self.wifi.status)):
+                self.network_status_next_at = now + self.NETWORK_REFRESH_SEC
+
     def _poll_wifi(self):
         """A tick() hivja minden kepkockaban."""
         if self.wifi_worker is None:
@@ -1115,6 +1146,9 @@ class ServiceMenuController:
     # kimarad - ezeknek osztalyszinten is letezniuk kell.
     wifi = None
     wifi_worker = None
+    network_status_worker = None
+    network_status = None
+    network_status_next_at = 0.0
     wifi_status = {}
     wifi_profiles = []
     wifi_networks = []
@@ -1613,6 +1647,7 @@ class ServiceMenuController:
         most = time.monotonic() if now is None else now
         self._poll_log_upload()
         self._poll_wifi()
+        self._poll_network_indicator(most)
         self._service_idle_exit(most)
         if self.screen != "analog_test" or not self.analog_save_pending:
             return

@@ -624,6 +624,21 @@ class WholeScreenTests(PygameTeszt):
         self.assertIn("VISSZA", szovegek)
         self.assertIn("KIVALASZT", szovegek)
 
+    def test_a_long_wifi_name_stays_between_the_title_and_arduino(self):
+        controller = self.teljes_menu("diagnostics")
+        controller.network_status = {
+            "state": "connected", "ssid": "TrumanDevices" * 4, "signal": "83",
+        }
+        rendered = self.rajzol(controller).kiirt()
+        title = next(rect for text, _, rect in rendered if text == "Szervizmenü")
+        name, network = next((text, rect) for text, _, rect in rendered
+                             if text.startswith("TrumanDevices"))
+        arduino = next(rect for text, _, rect in rendered if text.startswith("Arduino"))
+        self.assertTrue(name.endswith("…"))
+        self.assertLess(title.right, network.left)
+        self.assertLess(network.right, arduino.left)
+        self.assertIn("Csatlakozva", [text for text, _, _ in rendered])
+
     def test_no_hint_recites_the_buttons_any_more(self):
         """A sugo-sor nem mondhatja fel megegyszer a gombokat.
 

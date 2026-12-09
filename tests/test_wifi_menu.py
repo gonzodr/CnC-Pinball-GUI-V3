@@ -118,6 +118,27 @@ def menu(profiles=None, networks=None):
     return vezerlo
 
 
+class NetworkIndicatorTests(unittest.TestCase):
+    def test_header_refreshes_without_loading_profiles_or_blocking_wifi_controls(self):
+        controller = menu()
+        controller.network_status_worker = SyncWorker()
+        controller.wifi.status_value = (
+            {"state": "connected", "ssid": "Kabinet", "signal": "73"}, ""
+        )
+        controller.screen = "main"
+        controller._poll_network_indicator(10.0)
+        controller._poll_network_indicator(10.1)
+        self.assertEqual(controller.network_indicator(), ("Kabinet", 73, "Csatlakozva"))
+        self.assertEqual(controller.wifi.calls, [("status",)])
+        self.assertEqual(controller.wifi_worker.started, [])
+        controller.wifi.status_value = ({"state": "disconnected", "ssid": "Kabinet"}, "")
+        controller._poll_network_indicator(19.0)
+        self.assertEqual(controller.wifi.calls, [("status",)])
+        controller._poll_network_indicator(21.0)
+        controller._poll_network_indicator(21.1)
+        self.assertEqual(controller.network_indicator(), ("", 0, "Nincs Wi-Fi kapcsolat"))
+
+
 def kerek_pozicio(vezerlo, karakter):
     """A kerek indexe egy adott karakterre - a teszt ne a kerek belso
     sorrendjere epuljen."""

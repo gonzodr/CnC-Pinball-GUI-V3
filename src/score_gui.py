@@ -3673,6 +3673,20 @@ class ScoreGUI:
                            gold, 24, 14, 240)
         self._service_text("Szervizmenü", self.font_service_title, ink, 24, 34, 300)
         pygame.draw.line(self.screen, border, (24, 72), (615, 72))
+        name, strength, network_label = controller.network_indicator()
+        network_blue = (139, 195, 255)
+        # Concentric arcs share the same centre as the signal dot.
+        for index, radius in enumerate((6, 11, 16)):
+            color = network_blue if name and strength >= (1, 40, 70)[index] else border
+            pygame.draw.arc(self.screen, color, (227 - radius, 45 - radius,
+                                                 2 * radius, 2 * radius),
+                            0.65, 2.49, 2)
+        pygame.draw.circle(self.screen, network_blue if name else muted, (227, 45), 2)
+        if name:
+            self._service_text(name, self.font_service_item, network_blue, 251, 25, 182)
+            self._service_text(network_label, self.font_service_hint, muted, 251, 47, 182)
+        else:
+            self._service_text(network_label, self.font_service_hint, muted, 251, 36, 182)
         if not self._draw_idle_countdown(controller):
             attached = getattr(controller.serial_reader, "connected", False)
             color = mint if attached else muted
